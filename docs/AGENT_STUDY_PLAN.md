@@ -59,7 +59,7 @@ O modelo só escolhe a ferramenta e os argumentos. Leituras rodam direto; a tran
 
 Cada etapa termina com algo rodando no wallet. Dá para fazer uma etapa por sessão de estudo e ter um commit para cada uma.
 
-- [ ] **1. Hello agent (console).** Crie `src/Wallet.Agent`, instale `Microsoft.Agents.AI` e o conector do seu provedor, e faça um agente responder no terminal. Comece com Ollama para não pagar API. *Aprende:* `IChatClient`, `AsAIAgent`, `RunAsync`.
+- [x] **1. Hello agent (console).** Crie `src/Wallet.Agent`, instale `Microsoft.Agents.AI` e o conector do seu provedor, e faça um agente responder no terminal. Comece com Ollama para não pagar API. *Aprende:* `IChatClient`, `AsAIAgent`, `RunAsync`.
 - [ ] **2. Primeira ferramenta: consultar saldo.** Crie um `WalletApiClient` (HttpClient tipado) e um método `GetBalances(walletId)` com `[Description]`, que chama `GET /wallets/{id}/balances`. Pergunte "quanto tenho?" e veja o agente decidir chamar. *Aprende:* `AIFunctionFactory.Create`, como a descrição guia o modelo.
 - [ ] **3. Extrato e conversa com memória.** Adicione `GetStatement` (`GET /wallets/{id}/statement`) e use uma `AgentSession` para que "e o extrato?" funcione depois do saldo. *Aprende:* sessões e como o modelo escolhe entre duas ferramentas.
 - [ ] **4. Transferência com confirmação.** Adicione `Transfer(destino, valor, moeda)` chamando `POST /transfers`, embrulhado em `ApprovalRequiredAIFunction`. Quando vier um `ToolApprovalRequestContent`, mostre "Confirmar envio de 50 USD para X? (s/n)" e responda com `CreateResponse(true/false)`. *Aprende:* human-in-the-loop, a parte mais importante do projeto.
