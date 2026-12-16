@@ -1,107 +1,122 @@
+using System.Text.Json;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 using OllamaSharp;
 using Wallet.Agent;
 
+var builder = WebApplication.CreateBuilder(args);
+
 var modelId = Environment.GetEnvironmentVariable("WALLET_AGENT_MODEL") ?? "llama3.2";
 var ollamaUri = new Uri(Environment.GetEnvironmentVariable("OLLAMA_HOST") ?? "http://localhost:11434");
 var walletApiBaseUrl = Environment.GetEnvironmentVariable("WALLET_API_BASE_URL") ?? "http://localhost:5239";
 
-var sourceWalletId = ResolveSourceWalletId();
+builder.Services.AddSingleton<IChatClient>(new OllamaApiClient(ollamaUri, modelId));
+builder.Services.AddHttpClient("WalletApi", client => client.BaseAddress = new Uri(walletApiBaseUrl));
+builder.Services.AddSingleton<WalletAgentFactory>();
+builder.Services.AddSingleton<WalletAgentSessionStore>();
+builder.Services.AddEndpointsApiExplorer();
+builder.Services.AddSwaggerGen();
 
-IChatClient chatClient = new OllamaApiClient(ollamaUri, modelId);
+var app = builder.Build();
 
-using var walletApiHttpClient = new HttpClient { BaseAddress = new Uri(walletApiBaseUrl) };
-var walletApi = new WalletApiClient(walletApiHttpClient, sourceWalletId);
-AITool getBalancesTool = AIFunctionFactory.Create(walletApi.GetBalances);
-AITool getStatementTool = AIFunctionFactory.Create(walletApi.GetStatement);
-AITool transferTool = new ApprovalRequiredAIFunction(AIFunctionFactory.Create(walletApi.Transfer));
-
-AIAgent agent = chatClient.AsAIAgent(
-    instructions: "You are the assistant for the wallet-store-credit digital wallet. Answer briefly. " +
-        $"The user's own wallet is {sourceWalletId}; use it as the source for transfers without asking for it. " +
-        "To check a balance or statement for a different wallet you need its ID (GUID); ask the user for it if " +
-        "they didn't provide one, and reuse the one already given earlier in the conversation.",
-    name: "wallet-agent",
-    tools: [getBalancesTool, getStatementTool, transferTool]);
-
-AgentSession session = await agent.CreateSessionAsync();
-
-Console.WriteLine($"Wallet.Agent (model: {modelId}). Your wallet: {sourceWalletId}. Type your question, or 'exit' to quit.");
-
-while (true)
+if (app.Environment.IsDevelopment())
 {
-    Console.Write("> ");
-    var input = Console.ReadLine();
-    if (string.IsNullOrWhiteSpace(input) || input.Trim().Equals("exit", StringComparison.OrdinalIgnoreCase))
-    {
-        break;
-    }
-
-    var response = await agent.RunAsync(input, session);
-    await PrintResponseAsync(response);
+    app.UseSwagger();
+    app.UseSwaggerUI();
 }
 
-async Task PrintResponseAsync(AgentResponse response)
+app.MapPost("/agent/chat", async (ChatRequest request, WalletAgentFactory agentFactory, WalletAgentSessionStore store) =>
 {
-    while (true)
-    {
-        var approvalRequests = response.Messages
-            .SelectMany(message => message.Contents)
-            .OfType<ToolApprovalRequestContent>()
-            .ToList();
+    var agent = agentFactory.CreateAgent(request.WalletId);
+    var session = await store.GetOrCreateSessionAsync(request.WalletId, agent);
+    var response = await agent.RunAsync(request.Message, session);
+    return BuildChatResponse(request.WalletId, response, store);
+});
 
-        if (approvalRequests.Count == 0)
+app.MapPost("/agent/chat/approve", async (ApproveRequest request, WalletAgentFactory agentFactory, WalletAgentSessionStore store) =>
+{
+    var pendingApprovals = store.TakePendingApprovals(request.WalletId);
+    if (pendingApprovals is null || pendingApprovals.Count == 0)
+    {
+        return Results.BadRequest("No pending approval for this wallet.");
+    }
+
+    var agent = agentFactory.CreateAgent(request.WalletId);
+    var session = await store.GetOrCreateSessionAsync(request.WalletId, agent);
+    var approvalContents = pendingApprovals.Select(p => p.CreateResponse(request.Approved)).ToArray();
+    var approvalMessage = new ChatMessage(ChatRole.User, approvalContents);
+    var response = await agent.RunAsync(approvalMessage, session);
+    return BuildChatResponse(request.WalletId, response, store);
+});
+
+app.MapPost("/agent/chat/stream", async (ChatRequest request, HttpResponse httpResponse, WalletAgentFactory agentFactory, WalletAgentSessionStore store, CancellationToken cancellationToken) =>
+{
+    httpResponse.ContentType = "text/event-stream";
+
+    var agent = agentFactory.CreateAgent(request.WalletId);
+    var session = await store.GetOrCreateSessionAsync(request.WalletId, agent);
+
+    var pendingApprovals = new List<ToolApprovalRequestContent>();
+    await foreach (var update in agent.RunStreamingAsync(request.Message, session, cancellationToken: cancellationToken))
+    {
+        if (!string.IsNullOrEmpty(update.Text))
         {
-            Console.WriteLine(response.Text);
-            return;
+            await httpResponse.WriteAsync($"data: {JsonSerializer.Serialize(update.Text)}\n\n", cancellationToken);
+            await httpResponse.Body.FlushAsync(cancellationToken);
         }
 
-        var approvalResponses = approvalRequests
-            .Select(request => request.CreateResponse(AskForApproval((FunctionCallContent)request.ToolCall)))
-            .ToArray();
-
-        var approvalMessage = new ChatMessage(ChatRole.User, approvalResponses);
-        response = await agent.RunAsync(approvalMessage, session);
+        pendingApprovals.AddRange(update.Contents.OfType<ToolApprovalRequestContent>());
     }
-}
 
-bool AskForApproval(FunctionCallContent functionCall)
-{
-    if (functionCall.Name == nameof(WalletApiClient.Transfer))
+    if (pendingApprovals.Count > 0)
     {
-        var amount = GetArgument(functionCall, "amount");
-        var currency = GetArgument(functionCall, "currency");
-        var destination = GetArgument(functionCall, "destinationWalletId");
-        Console.Write($"Confirm sending {amount} {currency} to wallet {destination}? (y/n) ");
+        store.SavePendingApprovals(request.WalletId, pendingApprovals);
+        var names = pendingApprovals.Select(p => ((FunctionCallContent)p.ToolCall).Name);
+        await httpResponse.WriteAsync($"event: approval-required\ndata: {JsonSerializer.Serialize(names)}\n\n", cancellationToken);
     }
     else
     {
-        Console.Write($"Confirm running '{functionCall.Name}'? (y/n) ");
+        await httpResponse.WriteAsync("event: done\ndata: {}\n\n", cancellationToken);
     }
+});
 
-    return Console.ReadLine()?.Trim().Equals("y", StringComparison.OrdinalIgnoreCase) == true;
-}
+app.Run();
 
-object? GetArgument(FunctionCallContent functionCall, string name) =>
-    functionCall.Arguments is not null && functionCall.Arguments.TryGetValue(name, out var value) ? value : null;
-
-Guid ResolveSourceWalletId()
+static IResult BuildChatResponse(Guid walletId, AgentResponse response, WalletAgentSessionStore store)
 {
-    var fromEnv = Environment.GetEnvironmentVariable("WALLET_AGENT_WALLET_ID");
-    if (fromEnv is not null && Guid.TryParse(fromEnv, out var parsed))
+    var approvalRequests = response.Messages
+        .SelectMany(message => message.Contents)
+        .OfType<ToolApprovalRequestContent>()
+        .ToList();
+
+    if (approvalRequests.Count == 0)
     {
-        return parsed;
+        return Results.Ok(new ChatResponse(response.Text, []));
     }
 
-    while (true)
-    {
-        Console.Write("Your wallet ID (GUID): ");
-        if (Guid.TryParse(Console.ReadLine(), out var walletId))
-        {
-            return walletId;
-        }
+    store.SavePendingApprovals(walletId, approvalRequests);
+    var pending = approvalRequests
+        .Select(request => (FunctionCallContent)request.ToolCall)
+        .Select(call => new PendingApproval(call.Name, (call.Arguments ?? new Dictionary<string, object?>()).ToDictionary(kv => kv.Key, kv => kv.Value)))
+        .ToList();
 
-        Console.WriteLine("That's not a valid GUID, try again.");
-    }
+    return Results.Ok(new ChatResponse(null, pending));
 }
+
+/// <summary>Request body for POST /agent/chat. WalletId stands in for an authenticated caller's identity: this
+/// project has no login system yet, so it is trusted as given. A real deployment must resolve it from
+/// authentication, never from the request body, or any caller could act as any wallet.</summary>
+public sealed record ChatRequest(Guid WalletId, string Message);
+
+/// <summary>Request body for POST /agent/chat/approve.</summary>
+public sealed record ApproveRequest(Guid WalletId, bool Approved);
+
+/// <summary>Response from the chat endpoints. Reply is set when the agent is done; PendingApprovals is set
+/// when a tool call (e.g. Transfer) is waiting on a human decision via POST /agent/chat/approve.</summary>
+public sealed record ChatResponse(string? Reply, IReadOnlyList<PendingApproval> PendingApprovals);
+
+/// <summary>A tool call proposed by the model, with the real arguments it picked, shown to the caller for approval.</summary>
+public sealed record PendingApproval(string FunctionName, IReadOnlyDictionary<string, object?> Arguments);
+
+// Exposed so the integration test project can reference the API host with WebApplicationFactory<Program>.
+public partial class Program;
