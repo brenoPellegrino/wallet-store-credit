@@ -12,12 +12,14 @@ IChatClient chatClient = new OllamaApiClient(ollamaUri, modelId);
 using var walletApiHttpClient = new HttpClient { BaseAddress = new Uri(walletApiBaseUrl) };
 var walletApi = new WalletApiClient(walletApiHttpClient);
 AITool getBalancesTool = AIFunctionFactory.Create(walletApi.GetBalances);
+AITool getStatementTool = AIFunctionFactory.Create(walletApi.GetStatement);
 
 AIAgent agent = chatClient.AsAIAgent(
     instructions: "You are the assistant for the wallet-store-credit digital wallet. Answer briefly. " +
-        "To check a balance you need the wallet's ID (GUID); ask the user for it if they didn't provide one.",
+        "To check a balance or statement you need the wallet's ID (GUID); ask the user for it if they didn't " +
+        "provide one, and reuse the one already given earlier in the conversation.",
     name: "wallet-agent",
-    tools: [getBalancesTool]);
+    tools: [getBalancesTool, getStatementTool]);
 
 AgentSession session = await agent.CreateSessionAsync();
 
