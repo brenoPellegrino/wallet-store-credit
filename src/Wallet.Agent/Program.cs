@@ -3,6 +3,7 @@ using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 using OllamaSharp;
 using Wallet.Agent;
+using Wallet.Agent.Contracts;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -25,7 +26,7 @@ if (app.Environment.IsDevelopment())
     app.UseSwaggerUI();
 }
 
-app.MapPost("/agent/chat", async (ChatRequest request, WalletAgentFactory agentFactory, WalletAgentSessionStore store) =>
+app.MapPost("/agent/chat", async (AgentChatRequest request, WalletAgentFactory agentFactory, WalletAgentSessionStore store) =>
 {
     var agent = agentFactory.CreateAgent(request.WalletId);
     var session = await store.GetOrCreateSessionAsync(request.WalletId, agent);
@@ -33,7 +34,7 @@ app.MapPost("/agent/chat", async (ChatRequest request, WalletAgentFactory agentF
     return BuildChatResponse(request.WalletId, response, store);
 });
 
-app.MapPost("/agent/chat/approve", async (ApproveRequest request, WalletAgentFactory agentFactory, WalletAgentSessionStore store) =>
+app.MapPost("/agent/chat/approve", async (AgentApprovalRequest request, WalletAgentFactory agentFactory, WalletAgentSessionStore store) =>
 {
     var pendingApprovals = store.TakePendingApprovals(request.WalletId);
     if (pendingApprovals is null || pendingApprovals.Count == 0)
@@ -49,7 +50,7 @@ app.MapPost("/agent/chat/approve", async (ApproveRequest request, WalletAgentFac
     return BuildChatResponse(request.WalletId, response, store);
 });
 
-app.MapPost("/agent/chat/stream", async (ChatRequest request, HttpResponse httpResponse, WalletAgentFactory agentFactory, WalletAgentSessionStore store, CancellationToken cancellationToken) =>
+app.MapPost("/agent/chat/stream", async (AgentChatRequest request, HttpResponse httpResponse, WalletAgentFactory agentFactory, WalletAgentSessionStore store, CancellationToken cancellationToken) =>
 {
     httpResponse.ContentType = "text/event-stream";
 
@@ -91,32 +92,17 @@ static IResult BuildChatResponse(Guid walletId, AgentResponse response, WalletAg
 
     if (approvalRequests.Count == 0)
     {
-        return Results.Ok(new ChatResponse(response.Text, []));
+        return Results.Ok(new AgentChatResponse(response.Text, []));
     }
 
     store.SavePendingApprovals(walletId, approvalRequests);
     var pending = approvalRequests
         .Select(request => (FunctionCallContent)request.ToolCall)
-        .Select(call => new PendingApproval(call.Name, (call.Arguments ?? new Dictionary<string, object?>()).ToDictionary(kv => kv.Key, kv => kv.Value)))
+        .Select(call => new PendingToolApproval(call.Name, (call.Arguments ?? new Dictionary<string, object?>()).ToDictionary(kv => kv.Key, kv => kv.Value)))
         .ToList();
 
-    return Results.Ok(new ChatResponse(null, pending));
+    return Results.Ok(new AgentChatResponse(null, pending));
 }
-
-/// <summary>Request body for POST /agent/chat. WalletId stands in for an authenticated caller's identity: this
-/// project has no login system yet, so it is trusted as given. A real deployment must resolve it from
-/// authentication, never from the request body, or any caller could act as any wallet.</summary>
-public sealed record ChatRequest(Guid WalletId, string Message);
-
-/// <summary>Request body for POST /agent/chat/approve.</summary>
-public sealed record ApproveRequest(Guid WalletId, bool Approved);
-
-/// <summary>Response from the chat endpoints. Reply is set when the agent is done; PendingApprovals is set
-/// when a tool call (e.g. Transfer) is waiting on a human decision via POST /agent/chat/approve.</summary>
-public sealed record ChatResponse(string? Reply, IReadOnlyList<PendingApproval> PendingApprovals);
-
-/// <summary>A tool call proposed by the model, with the real arguments it picked, shown to the caller for approval.</summary>
-public sealed record PendingApproval(string FunctionName, IReadOnlyDictionary<string, object?> Arguments);
 
 // Exposed so the integration test project can reference the API host with WebApplicationFactory<Program>.
 public partial class Program;

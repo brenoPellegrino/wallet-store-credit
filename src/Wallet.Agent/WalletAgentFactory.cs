@@ -5,11 +5,12 @@ namespace Wallet.Agent;
 
 /// <summary>Builds a per-wallet AIAgent: tools are bound to that wallet's own WalletApiClient, so the
 /// transfer tool's source wallet is fixed per caller and never exposed as something the model can choose.</summary>
-public sealed class WalletAgentFactory(IChatClient chatClient, IHttpClientFactory httpClientFactory)
+public sealed class WalletAgentFactory(IChatClient chatClient, IHttpClientFactory httpClientFactory, ILoggerFactory loggerFactory)
 {
     public AIAgent CreateAgent(Guid walletId)
     {
-        var walletApi = new WalletApiClient(httpClientFactory.CreateClient("WalletApi"), walletId);
+        var walletApi = new WalletApiClient(
+            httpClientFactory.CreateClient("WalletApi"), walletId, loggerFactory.CreateLogger<WalletApiClient>());
 
         AITool getBalancesTool = AIFunctionFactory.Create(walletApi.GetBalances);
         AITool getStatementTool = AIFunctionFactory.Create(walletApi.GetStatement);

@@ -9,7 +9,7 @@ namespace Wallet.Agent;
 /// the wallet this agent instance is allowed to move money out of; it comes from the host, never from the model,
 /// so <see cref="Transfer"/> doesn't expose it as a tool parameter.
 /// </summary>
-public sealed class WalletApiClient(HttpClient http, Guid sourceWalletId)
+public sealed class WalletApiClient(HttpClient http, Guid sourceWalletId, ILogger<WalletApiClient> logger)
 {
     private const decimal MaxTransferAmount = 1000m;
 
@@ -17,6 +17,7 @@ public sealed class WalletApiClient(HttpClient http, Guid sourceWalletId)
     public async Task<IReadOnlyList<WalletBalance>> GetBalances(
         [Description("The wallet's ID (GUID).")] Guid walletId)
     {
+        logger.LogInformation("Tool call: GetBalances({WalletId})", walletId);
         var balances = await http.GetFromJsonAsync<WalletBalance[]>($"wallets/{walletId}/balances");
         return balances ?? [];
     }
@@ -25,6 +26,7 @@ public sealed class WalletApiClient(HttpClient http, Guid sourceWalletId)
     public async Task<IReadOnlyList<WalletStatementEntry>> GetStatement(
         [Description("The wallet's ID (GUID).")] Guid walletId)
     {
+        logger.LogInformation("Tool call: GetStatement({WalletId})", walletId);
         var entries = await http.GetFromJsonAsync<WalletStatementEntry[]>($"wallets/{walletId}/statement");
         return entries ?? [];
     }
@@ -35,37 +37,52 @@ public sealed class WalletApiClient(HttpClient http, Guid sourceWalletId)
         [Description("The amount to send.")] decimal amount,
         [Description("Three-letter currency code, e.g. USD.")] string currency)
     {
+        logger.LogInformation(
+            "Tool call: Transfer({SourceWalletId} -> {DestinationWalletId}, {Amount} {Currency})",
+            sourceWalletId, destinationWalletId, amount, currency);
+
         if (amount <= 0)
         {
+            logger.LogWarning("Transfer rejected (non-positive amount): {Amount} {Currency}", amount, currency);
             return "Transfer rejected: the amount must be greater than zero.";
         }
 
         if (amount > MaxTransferAmount)
         {
+            logger.LogWarning(
+                "Transfer rejected (over limit): {Amount} {Currency} > {MaxTransferAmount}", amount, currency, MaxTransferAmount);
             return $"Transfer rejected: {amount} {currency} is over the {MaxTransferAmount} {currency} limit for this agent.";
         }
 
         if (destinationWalletId == sourceWalletId)
         {
+            logger.LogWarning("Transfer rejected (self-transfer): wallet {WalletId}", sourceWalletId);
             return "Transfer rejected: source and destination must be different wallets.";
         }
 
-        var request = new TransferRequestBody(Guid.NewGuid(), sourceWalletId, destinationWalletId, amount, currency);
+        var eventId = Guid.NewGuid();
+        var request = new TransferRequestBody(eventId, sourceWalletId, destinationWalletId, amount, currency);
         var httpResponse = await http.PostAsJsonAsync("transfers", request);
 
         if (httpResponse.StatusCode == HttpStatusCode.NotFound)
         {
+            logger.LogWarning("Transfer failed ({EventId}): destination wallet {WalletId} not found", eventId, destinationWalletId);
             return "Transfer failed: the destination wallet does not exist.";
         }
 
         if (httpResponse.StatusCode == HttpStatusCode.Conflict)
         {
+            logger.LogWarning("Transfer failed ({EventId}): insufficient balance in {WalletId}", eventId, sourceWalletId);
             return "Transfer failed: the source wallet does not have enough balance.";
         }
 
         httpResponse.EnsureSuccessStatusCode();
         var result = await httpResponse.Content.ReadFromJsonAsync<TransferResult>()
             ?? throw new InvalidOperationException("Wallet.Api returned an empty transfer response.");
+
+        logger.LogInformation(
+            "Transfer {EventId} succeeded (replayed: {Replayed}): {Amount} {Currency} to {DestinationWalletId}",
+            result.EventId, result.Replayed, result.Amount, result.Currency, result.DestinationWalletId);
 
         return result.Replayed
             ? $"This transfer was already completed earlier: {result.Amount} {result.Currency} sent to wallet {result.DestinationWalletId}."
