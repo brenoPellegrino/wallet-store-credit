@@ -64,7 +64,7 @@ Cada etapa termina com algo rodando no wallet. Dá para fazer uma etapa por sess
 - [x] **3. Extrato e conversa com memória.** Adicione `GetStatement` (`GET /wallets/{id}/statement`) e use uma `AgentSession` para que "e o extrato?" funcione depois do saldo. *Aprende:* sessões e como o modelo escolhe entre duas ferramentas.
 - [x] **4. Transferência com confirmação.** Adicione `Transfer(destino, valor, moeda)` chamando `POST /transfers`, embrulhado em `ApprovalRequiredAIFunction`. Quando vier um `ToolApprovalRequestContent`, mostre "Confirmar envio de 50 USD para X? (s/n)" e responda com `CreateResponse(true/false)`. *Aprende:* human-in-the-loop, a parte mais importante do projeto.
 - [x] **5. Expor como API.** Crie um endpoint `POST /agent/chat` (ou um chat simples no navegador) com a sessão por usuário. *Aprende:* agente dentro do ASP.NET Core, injeção de dependência, streaming com `RunStreamingAsync`.
-- [ ] **6. Testes e observabilidade.** Teste as ferramentas sem o modelo (são métodos comuns), teste que a transferência nunca roda sem aprovação, e ligue logs ou OpenTelemetry nas chamadas de ferramenta. *Aprende:* middleware e como provar que o agente é seguro, que é o que rende no post.
+- [x] **6. Testes e observabilidade.** Teste as ferramentas sem o modelo (são métodos comuns), teste que a transferência nunca roda sem aprovação, e ligue logs ou OpenTelemetry nas chamadas de ferramenta. *Aprende:* middleware e como provar que o agente é seguro, que é o que rende no post.
 
 Depois disso, se quiser ir além: um Workflow que valida o pedido antes do agente (limite diário, carteira de destino existe) ou expor as ferramentas como servidor MCP para o Claude Desktop usar sua carteira.
 
