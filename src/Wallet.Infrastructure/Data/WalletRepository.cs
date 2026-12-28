@@ -17,6 +17,7 @@ public sealed class WalletRepository : IWalletRepository
     // Custom error numbers the procedures THROW.
     private const int WalletNotFoundError = 50001;
     private const int InsufficientFundsError = 50002;
+    private const int EventIdConflictError = 50003;
 
     private readonly ISqlConnectionFactory _connectionFactory;
 
@@ -149,6 +150,14 @@ public sealed class WalletRepository : IWalletRepository
                 connection, transaction, destinationPublicId,
                 new CreditRequest(request.EventId, request.Amount, IsRefundable: true), cancellationToken);
 
+            // Both halves share the event id, so a real replay finds both already applied. If only one
+            // half replayed, the event id was used before for something else (for example a standalone
+            // debit). Committing would apply the other half alone, so reject it and roll back.
+            if (debit.Replayed != credit.Replayed)
+            {
+                throw new EventIdConflictException(request.EventId);
+            }
+
             await transaction.CommitAsync(cancellationToken);
             return new TransferReceipt(
                 request.EventId, request.Amount, sourcePublicId, destinationPublicId,
@@ -191,6 +200,10 @@ public sealed class WalletRepository : IWalletRepository
         catch (SqlException ex) when (ex.Number == WalletNotFoundError)
         {
             throw new WalletNotFoundException(walletPublicId);
+        }
+        catch (SqlException ex) when (ex.Number == EventIdConflictError)
+        {
+            throw new EventIdConflictException(request.EventId);
         }
     }
 
@@ -243,6 +256,10 @@ public sealed class WalletRepository : IWalletRepository
         catch (SqlException ex) when (ex.Number == InsufficientFundsError)
         {
             throw new InsufficientFundsException(walletPublicId, request.Amount);
+        }
+        catch (SqlException ex) when (ex.Number == EventIdConflictError)
+        {
+            throw new EventIdConflictException(request.EventId);
         }
     }
 

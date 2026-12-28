@@ -137,7 +137,8 @@ the instant it expires, with no job and no write.
 - **Idempotency.** Every credit, debit and transfer carries a client-supplied `event_id` with a
   unique constraint. A repeated or racing request is detected and the original result is returned, so
   a retry never applies twice. A transfer uses the same `event_id` for both its debit and its credit,
-  which also correlates the two rows.
+  which also correlates the two rows. A replay must be the exact same request: reusing an `event_id`
+  with a different wallet, amount, currency or operation returns 409 Conflict and applies nothing.
 - **Concurrency safety.** Two debits on the same wallet must not both read the same available balance
   and overspend a bag. Each debit first takes an update lock (`UPDLOCK, HOLDLOCK`) on the wallet row,
   so debits on one wallet serialize while debits on different wallets still run in parallel. This is

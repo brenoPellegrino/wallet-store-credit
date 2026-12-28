@@ -69,6 +69,10 @@ public sealed class WalletsController : ControllerBase
         {
             return Problem(statusCode: StatusCodes.Status404NotFound, title: "Wallet not found");
         }
+        catch (EventIdConflictException ex)
+        {
+            return Problem(detail: ex.Message, statusCode: StatusCodes.Status409Conflict, title: "Event id already used");
+        }
     }
 
     /// <summary>Gets the wallet's available balance per currency, as of now.</summary>
@@ -118,6 +122,10 @@ public sealed class WalletsController : ControllerBase
         catch (InsufficientFundsException ex)
         {
             return Problem(detail: ex.Message, statusCode: StatusCodes.Status409Conflict);
+        }
+        catch (EventIdConflictException ex)
+        {
+            return Problem(detail: ex.Message, statusCode: StatusCodes.Status409Conflict, title: "Event id already used");
         }
     }
 
