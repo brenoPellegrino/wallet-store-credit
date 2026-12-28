@@ -290,7 +290,7 @@ next to `WALLET_API_BASE_URL`. It will not start without it.
 
 Errors are returned as `ProblemDetails`: 400 for invalid input, 401 for a bad or missing key, 403 for
 the wrong role, 404 for a wallet that is missing or not yours, 409 when a debit or transfer cannot be
-covered or an event id was already used for a different operation, and also for a duplicate
+covered or an event id was already used for a different operation and also for a duplicate
 client name.
 
 ## Testing and CI

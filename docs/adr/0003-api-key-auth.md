@@ -95,7 +95,7 @@ an admin issues one.
 - A new route is locked by default. Forgetting an attribute makes it unreachable for everyone, not
   open to everyone.
 - An admin key cannot call wallet or transfer routes directly. It can issue store keys, so it is the
-  most sensitive secret, and every issuance is logged. A leaked store key cannot create keys.
+  most sensitive secret and every issuance is logged. A leaked store key cannot create keys.
 - Accepted risk: a leaked admin key can issue a store key for any client (including a legacy one)
   and then move money with it. The log of issuances is the way to spot this.
 - The first admin key needs an operator with the migration login. This is intended.
