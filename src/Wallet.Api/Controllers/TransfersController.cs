@@ -20,7 +20,8 @@ public sealed class TransfersController : ControllerBase
 
     /// <summary>
     /// Moves money from one wallet to another in a single transaction. Idempotent on <c>EventId</c>.
-    /// Returns 409 if the source cannot cover the amount, 404 if either wallet is missing.
+    /// Returns 409 if the source cannot cover the amount or the event id was already used for a different
+    /// operation, 404 if either wallet is missing.
     /// </summary>
     [HttpPost]
     public async Task<ActionResult<TransferResponse>> Transfer(
@@ -68,6 +69,10 @@ public sealed class TransfersController : ControllerBase
         catch (InsufficientFundsException ex)
         {
             return Problem(detail: ex.Message, statusCode: StatusCodes.Status409Conflict);
+        }
+        catch (EventIdConflictException ex)
+        {
+            return Problem(detail: ex.Message, statusCode: StatusCodes.Status409Conflict, title: "Event id already used");
         }
     }
 }

@@ -120,7 +120,7 @@ Note on tooling: a database trigger cannot expire a credit. Triggers react to da
 
 Runs inside one transaction (see concurrency below).
 
-1. Idempotency: if a `wallet_debits` row already exists for this `event_id`, return it and stop.
+1. Idempotency: if a `wallet_debits` row already exists for this `event_id`, return it and stop. It must be the same request (same wallet, amount, currency and kind), otherwise the proc throws 50003 (conflict).
 2. Select candidate bags for the wallet and the debit currency, not expired, ordered:
    `CASE WHEN expiration_date IS NULL THEN 1 ELSE 0 END, expiration_date, credit_id`.
    For a withdrawal (`kind = 2`), restrict to `is_refundable = 1`.
@@ -143,6 +143,8 @@ The wallet row is only a gate here, it is not updated. Two debits on the same wa
 ## Idempotency
 
 `event_id` is a client-supplied `UNIQUEIDENTIFIER`, unique on both `wallet_credits` and `wallet_debits`. A repeated request with the same `event_id` is detected and the original result is returned. A racing duplicate that slips past the check hits the unique index and is treated as a replay.
+
+An `event_id` is bound to the request it was first used for (migration 007, issue #21). A replay counts only when the stored row matches the request: same wallet, amount and currency, plus the kind for a debit and the refundable flag and expiration for a credit. The same `event_id` with anything different throws 50003, which the API returns as 409 Conflict. A transfer is replayed only when both halves replay. If only one half finds an existing row, the `event_id` was used before for something else, so the transfer is rejected and its transaction rolls back.
 
 ## Indexes
 
