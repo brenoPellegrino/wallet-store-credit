@@ -4,6 +4,8 @@ using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Wallet.Core.Abstractions;
+using Wallet.Core.Security;
 
 namespace Wallet.IntegrationTests;
 
@@ -25,6 +27,15 @@ public sealed class DatabaseFixture : IAsyncLifetime
     private WebApplicationFactory<Program>? _factory;
 
     public bool Available { get; private set; }
+
+    /// <summary>The privileged connection used for migrations and test setup.</summary>
+    public string MigrationConnectionString { get; private set; } = string.Empty;
+
+    /// <summary>The connection the API uses at runtime.</summary>
+    public string RuntimeConnectionString { get; private set; } = string.Empty;
+
+    /// <summary>True when the runtime connection is the least-privilege wallet_app login.</summary>
+    public bool RuntimeIsWalletApp { get; private set; }
 
     public string SkipReason { get; private set; } = string.Empty;
 
@@ -53,8 +64,9 @@ public sealed class DatabaseFixture : IAsyncLifetime
         // Migrations run under the admin login; the API's runtime data access runs under wallet_app.
         // When an explicit test connection is supplied we reuse it for both, since we cannot assume
         // wallet_app exists on that target.
+        RuntimeIsWalletApp = string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("WALLET_TEST_CONNECTION"));
         var runtimeConnection =
-            !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("WALLET_TEST_CONNECTION"))
+            !RuntimeIsWalletApp
                 ? migrationConnection
                 : new SqlConnectionStringBuilder(migrationConnection)
                 {
@@ -63,9 +75,40 @@ public sealed class DatabaseFixture : IAsyncLifetime
                 }.ConnectionString;
 
         // Startup runs EnsureDatabaseExistsAsync + migrations against WalletDb_Test.
+        MigrationConnectionString = migrationConnection;
+        RuntimeConnectionString = runtimeConnection;
         _factory = new WalletApiFactory(runtimeConnection, migrationConnection);
         _ = _factory.Services;
         Available = true;
+    }
+
+    /// <summary>Runs <c>usp_BootstrapAdminKey</c> on the migration connection and returns the raw admin key.</summary>
+    public async Task<string> BootstrapAdminKeyAsync()
+    {
+        await using var connection = new SqlConnection(MigrationConnectionString);
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "dbo.usp_BootstrapAdminKey";
+        command.CommandType = System.Data.CommandType.StoredProcedure;
+        return (string)(await command.ExecuteScalarAsync())!;
+    }
+
+    /// <summary>Creates a store client with a unique name and one key.</summary>
+    public async Task<TestStore> CreateStoreAsync(string namePrefix)
+    {
+        using var scope = Services.CreateScope();
+        var repository = scope.ServiceProvider.GetRequiredService<IApiKeyRepository>();
+        var client = await repository.CreateClientAsync($"{namePrefix}-{Guid.NewGuid():N}", ClientRole.Store);
+        var key = await repository.IssueKeyAsync(client.PublicId);
+
+        await using var connection = new SqlConnection(MigrationConnectionString);
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT client_id FROM dbo.api_clients WHERE public_id = @public_id";
+        command.Parameters.Add("@public_id", System.Data.SqlDbType.UniqueIdentifier).Value = client.PublicId;
+        var clientId = (long)(await command.ExecuteScalarAsync())!;
+
+        return new TestStore(client.PublicId, clientId, key.RawKey);
     }
 
     public Task DisposeAsync()
@@ -172,6 +215,8 @@ public sealed class DatabaseFixture : IAsyncLifetime
         }
     }
 }
+
+public sealed record TestStore(Guid PublicId, long ClientId, string ApiKey);
 
 [CollectionDefinition(Name)]
 public sealed class DatabaseCollection : ICollectionFixture<DatabaseFixture>
