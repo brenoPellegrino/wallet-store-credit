@@ -25,6 +25,7 @@ The aggregate root. It is the parent for the ledger tables and the row we lock t
 |---|---|---|
 | wallet_id | BIGINT IDENTITY | PK, clustered |
 | public_id | UNIQUEIDENTIFIER | id exposed in the API, DEFAULT NEWSEQUENTIALID(), unique index |
+| client_id | BIGINT NOT NULL | FK to api_clients, the store that owns the wallet (migration 008) |
 | user_id | NVARCHAR(100) NOT NULL | owner reference |
 | metadata | NVARCHAR(MAX) NULL | free-form JSON attributes |
 | created_at_utc | DATETIME2(3) NOT NULL | DEFAULT SYSUTCDATETIME() |
@@ -72,6 +73,37 @@ One row per (debit, bag) pair. This is the record of how each credit was spent.
 | created_at_utc | DATETIME2(3) NOT NULL | DEFAULT SYSUTCDATETIME() |
 
 Invariants (the sum of a debit's allocations equals the debit amount, and the sum of a bag's allocations never exceeds its amount) cannot be simple column checks. They are enforced by the debit procedure while it holds the wallet lock.
+
+### api_clients
+
+One row per store or admin that can call the API. The role belongs to the client, so all its keys share it. Not a money table. Added in migration 008 (issue #20).
+
+| Column | Type | Notes |
+|---|---|---|
+| client_id | BIGINT IDENTITY | PK, clustered, internal |
+| public_id | UNIQUEIDENTIFIER | id exposed by the admin API, DEFAULT NEWSEQUENTIALID(), unique index |
+| name | NVARCHAR(100) NOT NULL | unique index |
+| role | TINYINT NOT NULL | 1 = store, 2 = admin, CHECK (role IN (1,2)) |
+| created_at_utc | DATETIME2(3) NOT NULL | DEFAULT SYSUTCDATETIME() |
+
+### api_keys
+
+One row per issued key. Never deleted. The only update is setting `revoked_at_utc`.
+
+| Column | Type | Notes |
+|---|---|---|
+| key_id | BIGINT IDENTITY | PK, clustered, internal |
+| public_id | UNIQUEIDENTIFIER | unique index, also the second part of the raw key (`wsk_<public_id>_<secret>`) |
+| client_id | BIGINT NOT NULL | FK to api_clients, indexed |
+| secret_hash | BINARY(32) NOT NULL | SHA-256 of the 32 raw secret bytes. The secret itself is never stored |
+| created_at_utc | DATETIME2(3) NOT NULL | DEFAULT SYSUTCDATETIME() |
+| revoked_at_utc | DATETIME2(3) NULL | NULL means active |
+
+### Wallet ownership
+
+`wallets.client_id` ties every wallet to one `api_clients` row. Migration 008 added it as nullable and created a store client named `legacy`. It then pointed every existing wallet at that client and made the column `NOT NULL`. The `legacy` client has no keys until an admin issues one. Migration 010 dropped the temporary default that sent new wallets to `legacy`, so every new wallet must name its client.
+
+Every path that turns a wallet `public_id` into a row also filters on `client_id`, so a wallet of another client looks like a wallet that does not exist. The index `IX_wallets_client_public_id` on `(client_id, public_id)` serves that lookup.
 
 ### __schema_versions
 
@@ -146,6 +178,16 @@ The wallet row is only a gate here, it is not updated. Two debits on the same wa
 
 An `event_id` is bound to the request it was first used for (migration 007, issue #21). A replay counts only when the stored row matches the request: same wallet, amount and currency, plus the kind for a debit and the refundable flag and expiration for a credit. The same `event_id` with anything different throws 50003, which the API returns as 409 Conflict. A transfer is replayed only when both halves replay. If only one half finds an existing row, the `event_id` was used before for something else, so the transfer is rejected and its transaction rolls back.
 
+## Grants
+
+The API connects as the `wallet_app` login (migration 006, narrowed by migrations 009 and 010). After migration 010 it has:
+
+- `SELECT` on `wallets`, `wallet_credits` and `wallet_debit_allocations`, for the hand-written reads.
+- `EXECUTE` on `usp_CreditWallet`, `usp_DebitWallet`, `usp_GetWalletStatement`, `usp_CreateWallet` and the API key procedures (`usp_GetApiKeyForAuth`, `usp_CreateApiClient`, `usp_ListApiClients`, `usp_IssueApiKey`, `usp_ListApiKeys` and `usp_RevokeApiKey`).
+- No `INSERT`, `UPDATE` or `DELETE` on any table. Every runtime write goes through a procedure.
+- No grant at all on `api_clients` or `api_keys`.
+- No `EXECUTE` on `usp_BootstrapAdminKey`. An operator runs it with the migration login to mint the first admin key.
+
 ## Indexes
 
 - `PK_wallets`, `PK_wallet_credits`, `PK_wallet_debits`, `PK_wallet_debit_allocations`: clustered on the identity keys (narrow, ever-increasing).
@@ -153,6 +195,10 @@ An `event_id` is bound to the request it was first used for (migration 007, issu
 - `UQ_wallet_credits_event_id`: unique on `event_id` (idempotency).
 - `UQ_wallet_debits_event_id`: unique on `event_id` (idempotency).
 - `IX_wallet_credits_wallet_currency_expiration`: on `(wallet_id, currency, expiration_date)` INCLUDE `(amount, is_refundable)`. This is the covering index for both the balance read and the allocation candidate scan in expiration order. It replaces the old stored `available_amount` column with a fast, index-served read.
+- `UQ_api_clients_public_id` and `UQ_api_clients_name`: unique on `public_id` and on `name`.
+- `UQ_api_keys_public_id`: unique on `public_id`, the lookup the auth handler uses on every request.
+- `IX_api_keys_client_id`: on `(client_id)`, for listing a client's keys.
+- `IX_wallets_client_public_id`: on `(client_id, public_id)`, for the ownership-filtered wallet lookup.
 - `IX_wallet_debit_allocations_credit`: on `(credit_id)` INCLUDE `(amount)`. Makes "how much has this bag been spent" a covered seek.
 
 The README will show the balance query plan before and after `IX_wallet_credits_wallet_currency_expiration`, with `SET STATISTICS IO ON` logical reads for each.
