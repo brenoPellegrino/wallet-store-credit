@@ -181,6 +181,7 @@ public sealed class WalletOwnershipTests
     {
         Assert.DoesNotContain(walletA.ToString(), error.Message, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain(walletA.ToString("N"), error.Message, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain(amount.ToString(CultureInfo.InvariantCulture), error.Message);
+        // Checked with decimals ("37.00"), because a bare "37" can appear inside a GUID by chance.
+        Assert.DoesNotContain(amount.ToString("0.00", CultureInfo.InvariantCulture), error.Message);
     }
 }

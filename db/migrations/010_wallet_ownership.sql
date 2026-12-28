@@ -162,7 +162,7 @@ BEGIN
 
         -- Work out how much to take from each candidate bag. before_sum is the available amount in
         -- the bags ahead of this one in spend order; a bag is used only while the bags before it have
-        -- not already covered the debit, and it gives the smaller of its available amount and what is
+        -- not already covered the debit. It gives the smaller of its available amount and what is
         -- still left to cover.
         DECLARE @allocations TABLE (ord INT PRIMARY KEY, credit_id BIGINT NOT NULL, amount DECIMAL(19, 4) NOT NULL);
 

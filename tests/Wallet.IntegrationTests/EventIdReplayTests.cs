@@ -43,8 +43,8 @@ public sealed class EventIdReplayTests
         var eventId = Guid.NewGuid();
         await repo.DebitAsync(store.ClientId, source.PublicId, new DebitRequest(eventId, Money.Create(10m, "USD")), now);
 
-        await Assert.ThrowsAsync<EventIdConflictException>(() => repo.TransferAsync(store.ClientId, 
-            source.PublicId, destination.PublicId, new TransferRequest(eventId, Money.Create(10m, "USD")), now));
+        await Assert.ThrowsAsync<EventIdConflictException>(() => repo.TransferAsync(
+            store.ClientId, source.PublicId, destination.PublicId, new TransferRequest(eventId, Money.Create(10m, "USD")), now));
 
         Assert.Equal(90m, await UsdBalance(repo, store.ClientId, source.PublicId, now));
         Assert.Equal(0m, await UsdBalance(repo, store.ClientId, destination.PublicId, now));
@@ -66,8 +66,8 @@ public sealed class EventIdReplayTests
         // Same shape as a transfer's credit half: refundable, no expiration.
         await repo.CreditAsync(store.ClientId, destination.PublicId, new CreditRequest(eventId, Money.Create(10m, "USD"), IsRefundable: true));
 
-        await Assert.ThrowsAsync<EventIdConflictException>(() => repo.TransferAsync(store.ClientId, 
-            source.PublicId, destination.PublicId, new TransferRequest(eventId, Money.Create(10m, "USD")), now));
+        await Assert.ThrowsAsync<EventIdConflictException>(() => repo.TransferAsync(
+            store.ClientId, source.PublicId, destination.PublicId, new TransferRequest(eventId, Money.Create(10m, "USD")), now));
 
         Assert.Equal(100m, await UsdBalance(repo, store.ClientId, source.PublicId, now));
         Assert.Equal(10m, await UsdBalance(repo, store.ClientId, destination.PublicId, now));

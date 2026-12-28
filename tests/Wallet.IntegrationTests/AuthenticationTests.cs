@@ -76,6 +76,10 @@ public sealed class AuthenticationTests
         huge.Headers.TryAddWithoutValidation(ApiKeyFormat.HeaderName, new string('a', 10_000));
 
         var client = _fixture.CreateClient(apiKey: null);
+        var reference = await client.GetAsync(path);
+        var referenceBody = await reference.Content.ReadAsStringAsync();
+        // "spaces around": TestServer keeps the spaces, so the key is rejected here. Real Kestrel
+        // trims surrounding whitespace from header values, which is RFC-correct.
         foreach (var (name, request) in new[]
                  {
                      ("sent twice", sentTwice),
@@ -86,6 +90,8 @@ public sealed class AuthenticationTests
         {
             var response = await client.SendAsync(request);
             Assert.True(response.StatusCode == HttpStatusCode.Unauthorized, $"{name}: got {(int)response.StatusCode}");
+            Assert.Equal("ApiKey", Assert.Single(response.Headers.WwwAuthenticate).ToString());
+            Assert.Equal(referenceBody, await response.Content.ReadAsStringAsync());
         }
     }
 

@@ -6,7 +6,8 @@
 -- admin key without already holding one. It can be run again at any time, which is also the
 -- recovery path if every admin key gets revoked.
 --
--- Custom errors: 50010 duplicate client name, 50011 client not found, 50012 key not found.
+-- Custom errors: 50010 duplicate client name, 50011 client not found, 50012 key not found,
+-- 50013 a client named admin exists with a role other than admin.
 
 -- The auth handler calls this on every request. It looks the key up by its public id only.
 CREATE OR ALTER PROCEDURE dbo.usp_GetApiKeyForAuth
@@ -137,10 +138,14 @@ BEGIN
 
     BEGIN TRANSACTION;
 
-    DECLARE @client_id BIGINT =
-    (
-        SELECT client_id FROM dbo.api_clients WITH (UPDLOCK, HOLDLOCK) WHERE name = N'admin'
-    );
+    DECLARE @client_id BIGINT, @role TINYINT;
+
+    SELECT @client_id = client_id, @role = role
+    FROM dbo.api_clients WITH (UPDLOCK, HOLDLOCK)
+    WHERE name = N'admin';
+
+    IF @client_id IS NOT NULL AND @role <> 2
+        THROW 50013, 'A client named admin exists but is not an admin client.', 1;
 
     IF @client_id IS NULL
     BEGIN

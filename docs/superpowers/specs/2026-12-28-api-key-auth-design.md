@@ -17,7 +17,7 @@ The project is a portfolio piece that shows SQL Server, ADO.NET and stored proce
 - Every request except `/health` needs a valid API key in the `X-Api-Key` header.
 - Two roles: **store** and **admin**.
   - A store key can use the wallet and transfer endpoints, only for wallets that the store owns.
-  - An admin key can manage stores and keys through `/admin/*` endpoints. It cannot touch wallets or money.
+  - An admin key can manage stores and keys through `/admin/*` endpoints. It cannot call wallet or transfer routes directly, but it can issue store keys, so it is the most sensitive secret.
 - A wallet belongs to the store that created it. Ownership comes from the key, never from the request body.
 - Asking for a wallet the store does not own returns **404**, the same as a wallet that does not exist. The API never confirms that another store's wallet exists.
 - Transfers only work between two wallets of the calling store. Otherwise 404.
@@ -43,7 +43,7 @@ These would make the work a failure even if the tests pass:
 - **Fail open.** A new endpoint that is reachable without a key because someone forgot an attribute.
 - **Cross-store leaks of any kind**, including through error messages, status codes or idempotency replays.
 - **A raw key in the database or in logs.**
-- **A leaked admin key that can move money**, or a leaked store key that can create keys.
+- **A leaked admin key that can call wallet routes directly**, or a leaked store key that can create keys.
 
 ## Constraints
 

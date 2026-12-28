@@ -181,4 +181,18 @@ public sealed class ApiKeyRepositoryTests
         var ex = await Assert.ThrowsAsync<SqlException>(() => command.ExecuteScalarAsync());
         Assert.Equal(229, ex.Number);
     }
+
+    [SkippableFact]
+    public async Task Wallet_app_cannot_read_api_clients()
+    {
+        Skip.IfNot(_fixture.Available, _fixture.SkipReason);
+        Skip.IfNot(_fixture.RuntimeIsWalletApp, "The runtime connection is not the wallet_app login.");
+        await using var connection = new SqlConnection(_fixture.RuntimeConnectionString);
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT 1 FROM dbo.api_clients";
+
+        var ex = await Assert.ThrowsAsync<SqlException>(() => command.ExecuteScalarAsync());
+        Assert.Equal(229, ex.Number);
+    }
 }

@@ -50,7 +50,8 @@ cp .env.example .env          # set a strong MSSQL_SA_PASSWORD
 docker compose --profile app up --build
 ```
 
-Then open **http://localhost:8080/swagger** and walk the flow: create a wallet, credit it, debit
+First bootstrap an admin key, create a store and issue its key (see [Authentication](#authentication)).
+Then open **http://localhost:8080/swagger**, click **Authorize** and paste the store key. Walk the flow: create a wallet, credit it, debit
 it, transfer to another wallet, and read the balance and statement.
 
 SQL Server has no native Apple Silicon build, so on arm64 it runs the x64 image under emulation.
@@ -216,7 +217,8 @@ and [`db/perf/balance_plan_study.sql`](db/perf/balance_plan_study.sql).
 
 Every route needs an API key in the `X-Api-Key` header, except `/health` and `/health/db`. There
 are two roles. A **store** key reaches the wallet and transfer routes, only for the wallets that
-store created. An **admin** key manages clients and keys under `/admin` and cannot touch money. A
+store created. An **admin** key manages clients and keys under `/admin`. It cannot call wallet or transfer routes
+directly. It can issue store keys, so it is the most sensitive secret and every issuance is logged. A
 wallet of another store returns 404, the same as a wallet that does not exist. The reasoning is in
 [ADR 0003](docs/adr/0003-api-key-auth.md).
 
@@ -288,7 +290,8 @@ next to `WALLET_API_BASE_URL`. It will not start without it.
 
 Errors are returned as `ProblemDetails`: 400 for invalid input, 401 for a bad or missing key, 403 for
 the wrong role, 404 for a wallet that is missing or not yours, 409 when a debit or transfer cannot be
-covered.
+covered or an event id was already used for a different operation, and also for a duplicate
+client name.
 
 ## Testing and CI
 

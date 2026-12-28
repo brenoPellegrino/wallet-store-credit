@@ -19,7 +19,8 @@ Goals:
 
 - Every route except `/health` and `/health/db` needs a valid `X-Api-Key` header.
 - Two roles: `store` and `admin`. A store key reaches wallets and transfers, only for its own
-  wallets. An admin key manages stores and keys under `/admin` and cannot touch money.
+  wallets. An admin key manages stores and keys under `/admin`. It cannot call wallet or transfer routes
+  directly, but it can issue store keys, so it is the most sensitive secret.
 - A wallet belongs to the store that created it. Ownership comes from the key, never from the
   request body. A wallet of another store looks exactly like a wallet that does not exist (404).
 - A store can hold several active keys, so it can rotate without downtime.
@@ -93,7 +94,12 @@ an admin issues one.
   cache can be added later. The price is that a revocation would then take that long to apply.
 - A new route is locked by default. Forgetting an attribute makes it unreachable for everyone, not
   open to everyone.
-- A leaked admin key cannot move money. A leaked store key cannot create keys.
+- An admin key cannot call wallet or transfer routes directly. It can issue store keys, so it is the
+  most sensitive secret, and every issuance is logged. A leaked store key cannot create keys.
+- Accepted risk: a leaked admin key can issue a store key for any client (including a legacy one)
+  and then move money with it. The log of issuances is the way to spot this.
 - The first admin key needs an operator with the migration login. This is intended.
 - There are no per-key scopes, no key expiry and no rate limiting. The role is the only permission.
 - `Wallet.Agent` must send a store key. It reads it from `WALLET_API_KEY`.
+- The `/agent/chat` endpoints of `Wallet.Agent` have no authentication and call the API with the
+  agent's store key. The agent must stay local or be protected. This is a follow-up.
