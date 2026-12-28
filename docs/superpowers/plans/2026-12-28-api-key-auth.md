@@ -18,7 +18,7 @@ Issue #21 (transfer replay bug) must be merged into `main` first. Before Task 1,
 git switch feature/api-key-auth && git fetch && git rebase origin/main
 ```
 
-#21 is expected to add migration `007`. This plan numbers its migrations `008`, `009` and `010`. If #21 used other numbers, take the next free ones and keep the order. If #21 already added a conflict exception and error number for replays, reuse them in Task 3 in place of the `EventIdConflictException` / `50003` defined there.
+#21 is expected to add migration `007`. This plan numbers its migrations `008`, `009` and `010`. If #21 used other numbers, take the next free ones and keep the order. #21 (PR #22) adds migration `007`, `EventIdConflictException` in `Wallet.Core.Errors` and procedure error `50003`, already mapped to 409 in the controllers. Task 3 reuses them and does not create them again.
 
 ## Global Constraints
 
@@ -65,7 +65,7 @@ git switch feature/api-key-auth && git fetch && git rebase origin/main
 | `src/Wallet.Api/Auth/AuthServiceCollectionExtensions.cs` | `AddApiKeyAuth()`: scheme, policies, fallback policy. |
 | `src/Wallet.Api/Controllers/AdminController.cs` | `/admin/*` endpoints. |
 | `src/Wallet.Api/Contracts/AdminContracts.cs` | Admin request and response DTOs. |
-| `tests/Wallet.Core.Tests/` | New xUnit project for `ApiKeyFormat`. |
+| `tests/Wallet.UnitTests/ApiKeyFormatTests.cs` | Unit tests for `ApiKeyFormat` in the existing unit test project. |
 | `tests/Wallet.IntegrationTests/ApiKeyRepositoryTests.cs` | Key storage tests. |
 | `tests/Wallet.IntegrationTests/WalletOwnershipTests.cs` | Repository-level ownership tests. |
 | `tests/Wallet.IntegrationTests/AuthenticationTests.cs` | HTTP 401/403/404 tests. |
@@ -74,12 +74,11 @@ git switch feature/api-key-auth && git fetch && git rebase origin/main
 
 ---
 
-### Task 1: Key format, hashing and the Core unit test project
+### Task 1: Key format and hashing
 
 **Files:**
 - Create: `src/Wallet.Core/Security/ApiKeyFormat.cs`, `src/Wallet.Core/Security/ClientRole.cs`
-- Create: `tests/Wallet.Core.Tests/Wallet.Core.Tests.csproj` (net8.0, xunit 2.5.3, same test SDK versions as `Wallet.IntegrationTests`, references `Wallet.Core`), add it to `Wallet.sln`
-- Test: `tests/Wallet.Core.Tests/ApiKeyFormatTests.cs`
+- Test: `tests/Wallet.UnitTests/ApiKeyFormatTests.cs` (the existing unit test project, next to `MoneyTests.cs`)
 
 **Interfaces:**
 - Produces:
@@ -112,10 +111,10 @@ public static class ApiKeyFormat
   - `Hash_is_sha256_of_the_raw_bytes`: `Hash(new byte[32])` equals `Convert.FromHexString("66687AADF862BD776C8FC18B8E9F8E20089714856EE233B3902A591D0D5F2925")`.
   - `Matches_is_true_only_for_the_right_secret`: true for the issued secret, false for a secret with one byte flipped, false when `storedHash` has length 31.
   - `NewSecret_returns_32_distinct_random_bytes`: length 32, two calls differ.
-- [ ] **Step 2: Run** `dotnet test tests/Wallet.Core.Tests`. Expected: build fails, `ApiKeyFormat` is not defined.
+- [ ] **Step 2: Run** `dotnet test tests/Wallet.UnitTests`. Expected: build fails, `ApiKeyFormat` is not defined.
 - [ ] **Step 3: Implement** `ClientRole` and `ApiKeyFormat` as above. `TryParse` checks the prefix (ordinal, case-sensitive), splits the rest on `_` into exactly two parts of 32 and 64 chars, checks every char is hex before calling `Guid.ParseExact(..., "N")` and `Convert.FromHexString`, and returns `false` on anything else.
-- [ ] **Step 4: Run** `dotnet test tests/Wallet.Core.Tests`. Expected: all pass.
-- [ ] **Step 5: Commit** `Add API key format and hashing with unit tests (#20)`.
+- [ ] **Step 4: Run** `dotnet test tests/Wallet.UnitTests`. Expected: all pass.
+- [ ] **Step 5: Commit** `Add API key format and hashing (#20)`.
 
 ---
 
@@ -187,7 +186,6 @@ public string MigrationConnectionString { get; }
 
 **Files:**
 - Create: `db/migrations/010_wallet_ownership.sql`
-- Create: `src/Wallet.Core/Errors/EventIdConflictException.cs`
 - Modify: `src/Wallet.Core/Abstractions/IWalletRepository.cs`, `src/Wallet.Infrastructure/Data/WalletRepository.cs`
 - Modify: every existing repository-level test (`WalletCreditTests`, `WalletDebitTests`, `WalletConcurrencyTests`, `WalletTransferConcurrencyTests`) to create a `TestStore` and pass its `ClientId`
 - Create: `src/Wallet.Api/Auth/WalletClaims.cs` with only `ClientId` and `GetClientId` for now (Task 4 fills in the rest)
@@ -203,7 +201,7 @@ Task<WalletAccount> CreateWalletAsync(long clientId, string userId, string? meta
 Task<TransferReceipt> TransferAsync(long clientId, Guid sourcePublicId, Guid destinationPublicId, TransferRequest request, DateTime asOfUtc, CancellationToken ct = default);
 ```
 
-- `EventIdConflictException(Guid eventId)` in `Wallet.Core.Errors`, mapped from procedure error `50003`.
+- Reuses `EventIdConflictException` and error `50003` from #21.
 - `WalletClaims.ClientId = "wallet:client_id"` and `ClaimsPrincipal.GetClientId() -> long` in `src/Wallet.Api/Auth/WalletClaims.cs` (parses the claim, throws `InvalidOperationException` when it is missing).
 
 - [ ] **Step 1: Write the failing tests** in `WalletOwnershipTests.cs`, with stores A and B:
@@ -214,7 +212,7 @@ Task<TransferReceipt> TransferAsync(long clientId, Guid sourcePublicId, Guid des
   - `Wallet_app_cannot_insert_wallets_directly`: skip unless `RuntimeIsWalletApp`, a raw `INSERT dbo.wallets` on the runtime connection throws `SqlException` with `Number == 229`, and `CreateWalletAsync` still works.
 - [ ] **Step 2: Run** `dotnet test tests/Wallet.IntegrationTests --filter WalletOwnershipTests`. Expected: build fails on the new `clientId` parameter.
 - [ ] **Step 3: Write migration 010.** Add `usp_CreateWallet (@client_id, @user_id, @metadata)` returning the same columns `CreateWalletAsync` reads today. `CREATE OR ALTER` `usp_CreditWallet`, `usp_DebitWallet` and `usp_GetWalletStatement` with a new `@client_id BIGINT` parameter. The wallet lookup adds `AND client_id = @client_id`. In the replay paths (fast path and `CATCH`), an existing `event_id` whose row belongs to a wallet of another client throws `50003` with the message `'Event id already used.'`. Start from the procedure text as #21 left it. Grant `EXECUTE` on `usp_CreateWallet` and `REVOKE INSERT ON dbo.wallets FROM wallet_app`.
-- [ ] **Step 4: Implement** the `clientId` parameter in `WalletRepository`: `CreateWalletAsync` calls `usp_CreateWallet`, `GetWalletAsync`, `GetBalancesAsync` and `LockWalletsInOrderAsync` filter on `client_id = @client_id`, the procedure calls pass `@client_id`. `TransferAsync` checks the lock found both rows (for example `SELECT COUNT(*)` with `UPDLOCK, HOLDLOCK` for the two ids and the client) and throws `WalletNotFoundException` before any debit if not. Map `50003` to `EventIdConflictException`. Update the existing tests to pass a store's `ClientId`.
+- [ ] **Step 4: Implement** the `clientId` parameter in `WalletRepository`: `CreateWalletAsync` calls `usp_CreateWallet`, `GetWalletAsync`, `GetBalancesAsync` and `LockWalletsInOrderAsync` filter on `client_id = @client_id`, the procedure calls pass `@client_id`. `TransferAsync` checks the lock found both rows (for example `SELECT COUNT(*)` with `UPDLOCK, HOLDLOCK` for the two ids and the client) and throws `WalletNotFoundException` before any debit if not. Update the existing tests to pass a store's `ClientId`.
 - [ ] **Step 5: Run** the repository-level integration tests (`--filter "FullyQualifiedName!~WalletApiTests"`). Expected: all pass, including the transfer deadlock stress test. `WalletApiTests` fails until Task 4.
 - [ ] **Step 6: Commit** `Enforce wallet ownership by client in SQL (#20)`.
 
@@ -225,7 +223,7 @@ Task<TransferReceipt> TransferAsync(long clientId, Guid sourcePublicId, Guid des
 **Files:**
 - Create: `src/Wallet.Api/Auth/ApiKeyAuthenticationHandler.cs`, `src/Wallet.Api/Auth/WalletClaims.cs`, `src/Wallet.Api/Auth/AuthServiceCollectionExtensions.cs`
 - Modify: `src/Wallet.Api/Program.cs` (call `AddApiKeyAuth()`, add `app.UseAuthentication()` before `UseAuthorization()`, Swagger security definition for the header)
-- Modify: `WalletsController.cs`, `TransfersController.cs` (`[Authorize(Policy = WalletClaims.StorePolicy)]`, pass `User.GetClientId()`, map `EventIdConflictException` to 409 ProblemDetails with title `"Event id already used"`)
+- Modify: `WalletsController.cs`, `TransfersController.cs` (`[Authorize(Policy = WalletClaims.StorePolicy)]`, pass `User.GetClientId()`)
 - Modify: `HealthController.cs` (`[AllowAnonymous]`)
 - Modify: `DatabaseFixture.cs` (`HttpClient CreateClient(string? apiKey)` sets `X-Api-Key` when not null), `WalletApiTests.cs` (use a store key)
 - Modify: `src/Wallet.Api/Wallet.Api.http` (send the header from a `@apiKey` variable)
