@@ -9,8 +9,8 @@ namespace Wallet.Infrastructure.Data;
 
 /// <summary>
 /// Raw ADO.NET data access for wallets. Reads are hand-written SQL over
-/// <see cref="SqlCommand"/>/<see cref="SqlDataReader"/>; the credit money path calls the
-/// <c>usp_CreditWallet</c> stored procedure.
+/// <see cref="SqlCommand"/>/<see cref="SqlDataReader"/>; every write calls a stored procedure.
+/// Every wallet lookup also filters on the calling client, so a wallet of another client is not found.
 /// </summary>
 public sealed class WalletRepository : IWalletRepository
 {
@@ -27,19 +27,16 @@ public sealed class WalletRepository : IWalletRepository
     }
 
     public async Task<WalletAccount> CreateWalletAsync(
+        long clientId,
         string userId,
         string? metadata = null,
         CancellationToken cancellationToken = default)
     {
         await using var connection = await _connectionFactory.CreateOpenAsync(cancellationToken);
         await using var command = connection.CreateCommand();
-        command.CommandText =
-            """
-            INSERT dbo.wallets (user_id, metadata)
-            OUTPUT inserted.public_id, inserted.user_id, inserted.metadata,
-                   inserted.created_at_utc, inserted.deleted_at_utc
-            VALUES (@user_id, @metadata);
-            """;
+        command.CommandType = CommandType.StoredProcedure;
+        command.CommandText = "dbo.usp_CreateWallet";
+        command.Parameters.Add("@client_id", SqlDbType.BigInt).Value = clientId;
         command.Parameters.Add("@user_id", SqlDbType.NVarChar, 100).Value = userId;
         command.Parameters.Add("@metadata", SqlDbType.NVarChar, -1).Value = (object?)metadata ?? DBNull.Value;
 
@@ -49,6 +46,7 @@ public sealed class WalletRepository : IWalletRepository
     }
 
     public async Task<WalletAccount?> GetWalletAsync(
+        long clientId,
         Guid publicId,
         CancellationToken cancellationToken = default)
     {
@@ -58,24 +56,29 @@ public sealed class WalletRepository : IWalletRepository
             """
             SELECT public_id, user_id, metadata, created_at_utc, deleted_at_utc
             FROM dbo.wallets
-            WHERE public_id = @public_id;
+            WHERE public_id = @public_id
+              AND client_id = @client_id
+              AND deleted_at_utc IS NULL;
             """;
         command.Parameters.Add("@public_id", SqlDbType.UniqueIdentifier).Value = publicId;
+        command.Parameters.Add("@client_id", SqlDbType.BigInt).Value = clientId;
 
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         return await reader.ReadAsync(cancellationToken) ? ReadWallet(reader) : null;
     }
 
     public async Task<CreditReceipt> CreditAsync(
+        long clientId,
         Guid walletPublicId,
         CreditRequest request,
         CancellationToken cancellationToken = default)
     {
         await using var connection = await _connectionFactory.CreateOpenAsync(cancellationToken);
-        return await ExecuteCreditAsync(connection, transaction: null, walletPublicId, request, cancellationToken);
+        return await ExecuteCreditAsync(connection, transaction: null, clientId, walletPublicId, request, cancellationToken);
     }
 
     public async Task<IReadOnlyList<CurrencyBalance>> GetBalancesAsync(
+        long clientId,
         Guid walletPublicId,
         DateTime asOfUtc,
         CancellationToken cancellationToken = default)
@@ -94,12 +97,14 @@ public sealed class WalletRepository : IWalletRepository
                 WHERE al.credit_id = c.credit_id
             ) a
             WHERE w.public_id = @public_id
+              AND w.client_id = @client_id
               AND w.deleted_at_utc IS NULL
               AND (c.expiration_date IS NULL OR c.expiration_date > @now_utc)
             GROUP BY c.currency
             ORDER BY c.currency;
             """;
         command.Parameters.Add("@public_id", SqlDbType.UniqueIdentifier).Value = walletPublicId;
+        command.Parameters.Add("@client_id", SqlDbType.BigInt).Value = clientId;
         command.Parameters.Add("@now_utc", SqlDbType.DateTime2).Value = asOfUtc;
 
         var balances = new List<CurrencyBalance>();
@@ -113,16 +118,18 @@ public sealed class WalletRepository : IWalletRepository
     }
 
     public async Task<DebitReceipt> DebitAsync(
+        long clientId,
         Guid walletPublicId,
         DebitRequest request,
         DateTime asOfUtc,
         CancellationToken cancellationToken = default)
     {
         await using var connection = await _connectionFactory.CreateOpenAsync(cancellationToken);
-        return await ExecuteDebitAsync(connection, transaction: null, walletPublicId, request, asOfUtc, cancellationToken);
+        return await ExecuteDebitAsync(connection, transaction: null, clientId, walletPublicId, request, asOfUtc, cancellationToken);
     }
 
     public async Task<TransferReceipt> TransferAsync(
+        long clientId,
         Guid sourcePublicId,
         Guid destinationPublicId,
         TransferRequest request,
@@ -136,18 +143,24 @@ public sealed class WalletRepository : IWalletRepository
             // Lock both wallets up front, in a fixed global order, so two opposing transfers
             // (A -> B and B -> A) can never each hold one row and wait for the other. Without this,
             // the debit's lock on the source and the other transfer's access to it form a deadlock
-            // cycle. Ordered locking is the standard defense.
-            await LockWalletsInOrderAsync(connection, transaction, sourcePublicId, destinationPublicId, cancellationToken);
+            // cycle. Ordered locking is the standard defense. The lock also proves both wallets
+            // belong to the client, so a foreign wallet stops the transfer before any debit.
+            var missing = await LockWalletsInOrderAsync(
+                connection, transaction, clientId, sourcePublicId, destinationPublicId, cancellationToken);
+            if (missing is not null)
+            {
+                throw new WalletNotFoundException(missing.Value);
+            }
 
             // Both operations share one transaction: the debit from the source and the credit to the
             // destination either commit together or not at all. The same event_id makes the whole
             // transfer idempotent (a replay finds both rows already present and adds nothing).
             var debit = await ExecuteDebitAsync(
-                connection, transaction, sourcePublicId,
+                connection, transaction, clientId, sourcePublicId,
                 new DebitRequest(request.EventId, request.Amount, DebitKind.Spend), asOfUtc, cancellationToken);
 
             var credit = await ExecuteCreditAsync(
-                connection, transaction, destinationPublicId,
+                connection, transaction, clientId, destinationPublicId,
                 new CreditRequest(request.EventId, request.Amount, IsRefundable: true), cancellationToken);
 
             // Both halves share the event id, so a real replay finds both already applied. If only one
@@ -175,6 +188,7 @@ public sealed class WalletRepository : IWalletRepository
     private static async Task<CreditReceipt> ExecuteCreditAsync(
         SqlConnection connection,
         SqlTransaction? transaction,
+        long clientId,
         Guid walletPublicId,
         CreditRequest request,
         CancellationToken cancellationToken)
@@ -183,6 +197,7 @@ public sealed class WalletRepository : IWalletRepository
         command.Transaction = transaction;
         command.CommandType = CommandType.StoredProcedure;
         command.CommandText = "dbo.usp_CreditWallet";
+        command.Parameters.Add("@client_id", SqlDbType.BigInt).Value = clientId;
         command.Parameters.Add("@wallet_public_id", SqlDbType.UniqueIdentifier).Value = walletPublicId;
         command.Parameters.Add("@event_id", SqlDbType.UniqueIdentifier).Value = request.EventId;
         AddMoneyParameter(command, "@amount", request.Amount.Amount);
@@ -210,6 +225,7 @@ public sealed class WalletRepository : IWalletRepository
     private static async Task<DebitReceipt> ExecuteDebitAsync(
         SqlConnection connection,
         SqlTransaction? transaction,
+        long clientId,
         Guid walletPublicId,
         DebitRequest request,
         DateTime asOfUtc,
@@ -219,6 +235,7 @@ public sealed class WalletRepository : IWalletRepository
         command.Transaction = transaction;
         command.CommandType = CommandType.StoredProcedure;
         command.CommandText = "dbo.usp_DebitWallet";
+        command.Parameters.Add("@client_id", SqlDbType.BigInt).Value = clientId;
         command.Parameters.Add("@wallet_public_id", SqlDbType.UniqueIdentifier).Value = walletPublicId;
         command.Parameters.Add("@event_id", SqlDbType.UniqueIdentifier).Value = request.EventId;
         AddMoneyParameter(command, "@amount", request.Amount.Amount);
@@ -266,11 +283,14 @@ public sealed class WalletRepository : IWalletRepository
     /// <summary>
     /// Takes an update lock on both wallet rows in a deterministic order (by public id). Because every
     /// transfer acquires the lower id first, no two transfers can hold each other's row, so a
-    /// transfer-vs-transfer deadlock cannot form.
+    /// transfer-vs-transfer deadlock cannot form. The lock only matches active rows of the client, so it
+    /// also proves ownership: it returns the public id of a wallet it could not lock, or <c>null</c>
+    /// when it locked both.
     /// </summary>
-    private static async Task LockWalletsInOrderAsync(
+    private static async Task<Guid?> LockWalletsInOrderAsync(
         SqlConnection connection,
         SqlTransaction transaction,
+        long clientId,
         Guid a,
         Guid b,
         CancellationToken cancellationToken)
@@ -281,12 +301,27 @@ public sealed class WalletRepository : IWalletRepository
         command.Transaction = transaction;
         command.CommandText =
             """
-            SELECT 1 FROM dbo.wallets WITH (UPDLOCK, HOLDLOCK) WHERE public_id = @first;
-            SELECT 1 FROM dbo.wallets WITH (UPDLOCK, HOLDLOCK) WHERE public_id = @second;
+            DECLARE @first_found INT, @second_found INT;
+
+            SELECT @first_found = COUNT(*) FROM dbo.wallets WITH (UPDLOCK, HOLDLOCK)
+            WHERE public_id = @first AND client_id = @client_id AND deleted_at_utc IS NULL;
+
+            SELECT @second_found = COUNT(*) FROM dbo.wallets WITH (UPDLOCK, HOLDLOCK)
+            WHERE public_id = @second AND client_id = @client_id AND deleted_at_utc IS NULL;
+
+            SELECT @first_found, @second_found;
             """;
         command.Parameters.Add("@first", SqlDbType.UniqueIdentifier).Value = first;
         command.Parameters.Add("@second", SqlDbType.UniqueIdentifier).Value = second;
-        await command.ExecuteNonQueryAsync(cancellationToken);
+        command.Parameters.Add("@client_id", SqlDbType.BigInt).Value = clientId;
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        await reader.ReadAsync(cancellationToken);
+        if (reader.GetInt32(0) == 0)
+        {
+            return first;
+        }
+
+        return reader.GetInt32(1) == 0 ? second : null;
     }
 
     /// <summary>
@@ -315,6 +350,7 @@ public sealed class WalletRepository : IWalletRepository
     }
 
     public async Task<IReadOnlyList<StatementEntry>> GetStatementAsync(
+        long clientId,
         Guid walletPublicId,
         CancellationToken cancellationToken = default)
     {
@@ -322,6 +358,7 @@ public sealed class WalletRepository : IWalletRepository
         await using var command = connection.CreateCommand();
         command.CommandType = CommandType.StoredProcedure;
         command.CommandText = "dbo.usp_GetWalletStatement";
+        command.Parameters.Add("@client_id", SqlDbType.BigInt).Value = clientId;
         command.Parameters.Add("@wallet_public_id", SqlDbType.UniqueIdentifier).Value = walletPublicId;
 
         try

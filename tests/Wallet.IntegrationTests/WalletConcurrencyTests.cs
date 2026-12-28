@@ -26,47 +26,49 @@ public sealed class WalletConcurrencyTests
     public async Task Concurrent_full_balance_debits_let_exactly_one_win()
     {
         Skip.IfNot(_fixture.Available, _fixture.SkipReason);
+        var store = await _fixture.CreateStoreAsync("concurrency-tests");
         var now = DateTime.UtcNow;
 
         Guid wallet;
         using (var scope = _fixture.Services.CreateScope())
         {
             var repo = scope.ServiceProvider.GetRequiredService<IWalletRepository>();
-            wallet = (await repo.CreateWalletAsync("race-winner-takes-all")).PublicId;
-            await repo.CreditAsync(wallet, new CreditRequest(Guid.NewGuid(), Money.Create(100m, "USD")));
+            wallet = (await repo.CreateWalletAsync(store.ClientId, "race-winner-takes-all")).PublicId;
+            await repo.CreditAsync(store.ClientId, wallet, new CreditRequest(Guid.NewGuid(), Money.Create(100m, "USD")));
         }
 
         // 12 debits, each for the whole balance, released at the same instant.
-        var outcomes = await RunConcurrentDebitsAsync(wallet, amount: 100m, count: 12, now);
+        var outcomes = await RunConcurrentDebitsAsync(store.ClientId, wallet, amount: 100m, count: 12, now);
 
         Assert.Equal(1, outcomes.Count(success => success));
-        Assert.Equal(0m, await BalanceAsync(wallet, now));
+        Assert.Equal(0m, await BalanceAsync(store.ClientId, wallet, now));
     }
 
     [SkippableFact]
     public async Task Concurrent_partial_debits_never_overspend()
     {
         Skip.IfNot(_fixture.Available, _fixture.SkipReason);
+        var store = await _fixture.CreateStoreAsync("concurrency-tests");
         var now = DateTime.UtcNow;
 
         Guid wallet;
         using (var scope = _fixture.Services.CreateScope())
         {
             var repo = scope.ServiceProvider.GetRequiredService<IWalletRepository>();
-            wallet = (await repo.CreateWalletAsync("race-partial")).PublicId;
-            await repo.CreditAsync(wallet, new CreditRequest(Guid.NewGuid(), Money.Create(100m, "USD")));
+            wallet = (await repo.CreateWalletAsync(store.ClientId, "race-partial")).PublicId;
+            await repo.CreditAsync(store.ClientId, wallet, new CreditRequest(Guid.NewGuid(), Money.Create(100m, "USD")));
         }
 
         // 10 debits of 30 against a balance of 100: serialized, exactly three fit (90), the rest fail.
-        var outcomes = await RunConcurrentDebitsAsync(wallet, amount: 30m, count: 10, now);
+        var outcomes = await RunConcurrentDebitsAsync(store.ClientId, wallet, amount: 30m, count: 10, now);
 
         Assert.Equal(3, outcomes.Count(success => success));
-        var remaining = await BalanceAsync(wallet, now);
+        var remaining = await BalanceAsync(store.ClientId, wallet, now);
         Assert.Equal(10m, remaining);
         Assert.True(remaining >= 0m, "the balance must never go negative");
     }
 
-    private async Task<IReadOnlyList<bool>> RunConcurrentDebitsAsync(Guid wallet, decimal amount, int count, DateTime now)
+    private async Task<IReadOnlyList<bool>> RunConcurrentDebitsAsync(long clientId, Guid wallet, decimal amount, int count, DateTime now)
     {
         // A gate so every task calls DebitAsync at the same moment, maximizing contention.
         var gate = new TaskCompletionSource();
@@ -78,7 +80,7 @@ public sealed class WalletConcurrencyTests
             await gate.Task;
             try
             {
-                await repo.DebitAsync(wallet, new DebitRequest(Guid.NewGuid(), Money.Create(amount, "USD")), now);
+                await repo.DebitAsync(clientId, wallet, new DebitRequest(Guid.NewGuid(), Money.Create(amount, "USD")), now);
                 return true;
             }
             catch (InsufficientFundsException)
@@ -91,11 +93,11 @@ public sealed class WalletConcurrencyTests
         return await Task.WhenAll(tasks);
     }
 
-    private async Task<decimal> BalanceAsync(Guid wallet, DateTime now)
+    private async Task<decimal> BalanceAsync(long clientId, Guid wallet, DateTime now)
     {
         using var scope = _fixture.Services.CreateScope();
         var repo = scope.ServiceProvider.GetRequiredService<IWalletRepository>();
-        var balances = await repo.GetBalancesAsync(wallet, now);
+        var balances = await repo.GetBalancesAsync(clientId, wallet, now);
         return balances.Count == 0 ? 0m : balances.Single().Available;
     }
 }
