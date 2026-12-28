@@ -25,6 +25,7 @@ The project is a portfolio piece that shows SQL Server, ADO.NET and stored proce
 - Keys are stored hashed. The raw key is returned once, when it is issued, and never again.
 - Revoking a key takes effect on the next request.
 - Ownership is enforced in the SQL that resolves a wallet, so a missing check in a controller cannot leak data.
+- Every runtime write goes through a stored procedure. `wallet_app` holds no INSERT, UPDATE or DELETE permission on any table.
 
 ## Non-goals
 
@@ -104,6 +105,7 @@ Change to `wallets`:
 
 | Procedure | Used by | Granted to `wallet_app` |
 |---|---|---|
+| `usp_CreateWallet` (`@client_id`, `@user_id`, `@metadata`, returns the new wallet) | `POST /wallets` | yes |
 | `usp_GetApiKeyForAuth` (key public id → client id, client public id, role, secret hash, revoked flag) | auth handler, every request | yes |
 | `usp_CreateApiClient` | `POST /admin/clients` | yes |
 | `usp_ListApiClients` | `GET /admin/clients` | yes |
@@ -114,13 +116,15 @@ Change to `wallets`:
 
 `usp_BootstrapAdminKey` runs under the privileged migration login. It creates the built-in admin client if it is missing, issues a new admin key for it and returns the raw key once. It can be run again at any time. That is also the recovery path if every admin key gets revoked. `wallet_app` cannot run it, so nothing that reaches the API can mint an admin key without an admin key.
 
+**Grants:** a new migration revokes `INSERT` on `dbo.wallets` from `wallet_app` (granted in migration 006). After this work `wallet_app` keeps only `SELECT` on the tables that hand-written reads use (`wallets`, `wallet_credits`, `wallet_debit_allocations`) and `EXECUTE` on the procedures in the table above, plus the three money procedures. It gets no grant at all on `api_clients` or `api_keys`.
+
 Who generates the secret (C# with `RandomNumberGenerator` or SQL with `CRYPT_GEN_RANDOM`) is the builder's call. The bootstrap procedure must generate it in SQL, since it runs without the API.
 
 ### Ownership in the wallet SQL
 
 Every path that turns a wallet `public_id` into a wallet row also filters on the calling `client_id`:
 
-- `CreateWalletAsync`: inserts `client_id` from the key.
+- `CreateWalletAsync`: calls `usp_CreateWallet` with `client_id` from the key, in place of today's hand-written INSERT.
 - `GetWalletAsync`, `GetBalancesAsync` and the transfer row lock: `WHERE public_id = @public_id AND client_id = @client_id`.
 - `usp_CreditWallet`, `usp_DebitWallet`, `usp_GetWalletStatement`: get a new `@client_id` parameter in a new migration (`CREATE OR ALTER`). A wallet of another client is reported as "wallet not found", the same error the procedures raise today.
 - `IWalletRepository` methods take the client id as a parameter. The controllers read it from the authenticated user's claims.
@@ -173,6 +177,7 @@ The integration test fixture runs `usp_BootstrapAdminKey` with the migration log
 - two active keys for one store both work (rotation)
 - an `event_id` used by Store A, replayed by Store B: 409, and Store A's data is not in the response
 - the raw key is never returned by the list endpoint
+- `wallet_app` cannot INSERT into `dbo.wallets` directly (permission error), and creating a wallet through the API still works
 - `wallet_app` cannot run `usp_BootstrapAdminKey` (permission error)
 
 The existing integration tests start sending a store key. Their behavior should not change otherwise.
