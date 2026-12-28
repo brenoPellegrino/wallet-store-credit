@@ -93,7 +93,7 @@ an admin issues one.
   cache can be added later. The price is that a revocation would then take that long to apply.
 - A new route is locked by default. Forgetting an attribute makes it unreachable for everyone, not
   open to everyone.
-- A leaked admin key cannot move money, and a leaked store key cannot create keys.
+- A leaked admin key cannot move money. A leaked store key cannot create keys.
 - The first admin key needs an operator with the migration login. This is intended.
 - There are no per-key scopes, no key expiry and no rate limiting. The role is the only permission.
 - `Wallet.Agent` must send a store key. It reads it from `WALLET_API_KEY`.
