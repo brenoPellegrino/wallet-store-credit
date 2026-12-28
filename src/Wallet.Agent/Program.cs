@@ -11,8 +11,14 @@ var modelId = Environment.GetEnvironmentVariable("WALLET_AGENT_MODEL") ?? "llama
 var ollamaUri = new Uri(Environment.GetEnvironmentVariable("OLLAMA_HOST") ?? "http://localhost:11434");
 var walletApiBaseUrl = Environment.GetEnvironmentVariable("WALLET_API_BASE_URL") ?? "http://localhost:5239";
 
+var walletApiKey = Environment.GetEnvironmentVariable("WALLET_API_KEY");
+if (string.IsNullOrWhiteSpace(walletApiKey))
+{
+    throw new InvalidOperationException("WALLET_API_KEY is not set. Wallet.Agent needs a store API key to call Wallet.Api.");
+}
+
 builder.Services.AddSingleton<IChatClient>(new OllamaApiClient(ollamaUri, modelId));
-builder.Services.AddHttpClient("WalletApi", client => client.BaseAddress = new Uri(walletApiBaseUrl));
+builder.Services.AddHttpClient("WalletApi", client => WalletApiHttpClient.Configure(client, new Uri(walletApiBaseUrl), walletApiKey));
 builder.Services.AddSingleton<WalletAgentFactory>();
 builder.Services.AddSingleton<WalletAgentSessionStore>();
 builder.Services.AddEndpointsApiExplorer();
