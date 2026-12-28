@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Wallet.Infrastructure.Data;
 
@@ -5,6 +6,7 @@ namespace Wallet.Api.Controllers;
 
 [ApiController]
 [Route("health")]
+[AllowAnonymous]
 public sealed class HealthController : ControllerBase
 {
     private readonly ISqlConnectionFactory _connectionFactory;

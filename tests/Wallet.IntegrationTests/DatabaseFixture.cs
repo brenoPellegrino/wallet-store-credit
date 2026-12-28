@@ -42,9 +42,20 @@ public sealed class DatabaseFixture : IAsyncLifetime
     public IServiceProvider Services =>
         _factory?.Services ?? throw new InvalidOperationException("The database is not available.");
 
-    /// <summary>An HTTP client bound to the in-memory API, for tests that exercise the HTTP pipeline.</summary>
-    public HttpClient CreateClient() =>
-        (_factory ?? throw new InvalidOperationException("The database is not available.")).CreateClient();
+    /// <summary>
+    /// An HTTP client bound to the in-memory API, for tests that exercise the HTTP pipeline. It sends
+    /// <paramref name="apiKey"/> in the <c>X-Api-Key</c> header, or no key when it is null.
+    /// </summary>
+    public HttpClient CreateClient(string? apiKey)
+    {
+        var client = (_factory ?? throw new InvalidOperationException("The database is not available.")).CreateClient();
+        if (apiKey is not null)
+        {
+            client.DefaultRequestHeaders.TryAddWithoutValidation(ApiKeyFormat.HeaderName, apiKey);
+        }
+
+        return client;
+    }
 
     public async Task InitializeAsync()
     {

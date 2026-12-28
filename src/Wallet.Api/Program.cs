@@ -1,3 +1,6 @@
+using Microsoft.OpenApi.Models;
+using Wallet.Api.Auth;
+using Wallet.Core.Security;
 using Wallet.Infrastructure;
 using Wallet.Infrastructure.Migrations;
 
@@ -6,13 +9,29 @@ var builder = WebApplication.CreateBuilder(args);
 // Services
 builder.Services.AddControllers();
 builder.Services.AddEndpointsApiExplorer();
-builder.Services.AddSwaggerGen();
+builder.Services.AddSwaggerGen(options =>
+{
+    // Lets the Swagger UI send an API key with every request.
+    var apiKey = new OpenApiSecurityScheme
+    {
+        Type = SecuritySchemeType.ApiKey,
+        In = ParameterLocation.Header,
+        Name = ApiKeyFormat.HeaderName,
+        Description = "API key: wsk_<key id>_<secret>",
+        Reference = new OpenApiReference { Type = ReferenceType.SecurityScheme, Id = WalletClaims.Scheme },
+    };
+    options.AddSecurityDefinition(WalletClaims.Scheme, apiKey);
+    options.AddSecurityRequirement(new OpenApiSecurityRequirement { [apiKey] = Array.Empty<string>() });
+});
 
 // Return errors as RFC 7807 ProblemDetails (validation failures, and unhandled errors in production).
 builder.Services.AddProblemDetails();
 
 // Infrastructure: ADO.NET connection factory, migration runner and the wallet repository.
 builder.Services.AddWalletInfrastructure(builder.Configuration);
+
+// API key authentication, the Store and Admin policies and a fallback that locks every other endpoint.
+builder.Services.AddApiKeyAuth();
 
 var app = builder.Build();
 
@@ -40,6 +59,7 @@ else
 }
 
 app.UseHttpsRedirection();
+app.UseAuthentication();
 app.UseAuthorization();
 app.MapControllers();
 

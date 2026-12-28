@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Wallet.Api.Auth;
 using Wallet.Api.Contracts;
@@ -10,6 +11,7 @@ namespace Wallet.Api.Controllers;
 
 [ApiController]
 [Route("transfers")]
+[Authorize(Policy = WalletClaims.StorePolicy)]
 public sealed class TransfersController : ControllerBase
 {
     private readonly IWalletRepository _wallets;

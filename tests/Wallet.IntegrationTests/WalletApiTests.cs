@@ -21,7 +21,7 @@ public sealed class WalletApiTests
     public async Task Create_credit_and_read_balance_over_http()
     {
         Skip.IfNot(_fixture.Available, _fixture.SkipReason);
-        var client = _fixture.CreateClient();
+        var client = await StoreClientAsync();
 
         var createResponse = await client.PostAsJsonAsync("/wallets", new { userId = "http-user" });
         Assert.Equal(HttpStatusCode.Created, createResponse.StatusCode);
@@ -50,7 +50,7 @@ public sealed class WalletApiTests
     public async Task Missing_user_id_is_rejected_with_400()
     {
         Skip.IfNot(_fixture.Available, _fixture.SkipReason);
-        var client = _fixture.CreateClient();
+        var client = await StoreClientAsync();
 
         var response = await client.PostAsJsonAsync("/wallets", new { metadata = "no user id" });
 
@@ -61,7 +61,7 @@ public sealed class WalletApiTests
     public async Task Unknown_wallet_returns_404()
     {
         Skip.IfNot(_fixture.Available, _fixture.SkipReason);
-        var client = _fixture.CreateClient();
+        var client = await StoreClientAsync();
 
         var response = await client.GetAsync($"/wallets/{Guid.NewGuid()}");
 
@@ -74,7 +74,7 @@ public sealed class WalletApiTests
     public async Task Debit_over_http_spends_then_overdraft_returns_409()
     {
         Skip.IfNot(_fixture.Available, _fixture.SkipReason);
-        var client = _fixture.CreateClient();
+        var client = await StoreClientAsync();
 
         var create = await client.PostAsJsonAsync("/wallets", new { userId = "http-debit" });
         var wallet = await create.Content.ReadFromJsonAsync<WalletDto>();
@@ -97,7 +97,7 @@ public sealed class WalletApiTests
     public async Task Statement_over_http_lists_movements()
     {
         Skip.IfNot(_fixture.Available, _fixture.SkipReason);
-        var client = _fixture.CreateClient();
+        var client = await StoreClientAsync();
 
         var create = await client.PostAsJsonAsync("/wallets", new { userId = "http-statement" });
         var wallet = await create.Content.ReadFromJsonAsync<WalletDto>();
@@ -117,7 +117,7 @@ public sealed class WalletApiTests
     public async Task Transfer_over_http_moves_money_between_wallets()
     {
         Skip.IfNot(_fixture.Available, _fixture.SkipReason);
-        var client = _fixture.CreateClient();
+        var client = await StoreClientAsync();
 
         var source = (await (await client.PostAsJsonAsync("/wallets", new { userId = "http-xfer-src" }))
             .Content.ReadFromJsonAsync<WalletDto>())!;
@@ -146,7 +146,7 @@ public sealed class WalletApiTests
     public async Task Transfer_to_self_returns_400()
     {
         Skip.IfNot(_fixture.Available, _fixture.SkipReason);
-        var client = _fixture.CreateClient();
+        var client = await StoreClientAsync();
 
         var wallet = (await (await client.PostAsJsonAsync("/wallets", new { userId = "http-xfer-self" }))
             .Content.ReadFromJsonAsync<WalletDto>())!;
@@ -167,7 +167,7 @@ public sealed class WalletApiTests
     public async Task Transfer_over_balance_returns_409()
     {
         Skip.IfNot(_fixture.Available, _fixture.SkipReason);
-        var client = _fixture.CreateClient();
+        var client = await StoreClientAsync();
 
         var source = (await (await client.PostAsJsonAsync("/wallets", new { userId = "http-xfer-poor" }))
             .Content.ReadFromJsonAsync<WalletDto>())!;
@@ -187,6 +187,10 @@ public sealed class WalletApiTests
 
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
     }
+
+    // Each test gets its own store, so its wallets are isolated from every other test.
+    private async Task<HttpClient> StoreClientAsync() =>
+        _fixture.CreateClient((await _fixture.CreateStoreAsync("http-tests")).ApiKey);
 
     private sealed record WalletDto(Guid PublicId, string UserId);
 

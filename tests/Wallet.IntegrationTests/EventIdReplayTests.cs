@@ -158,7 +158,7 @@ public sealed class EventIdReplayTests
     public async Task Conflicting_replay_over_http_returns_409()
     {
         Skip.IfNot(_fixture.Available, _fixture.SkipReason);
-        var client = _fixture.CreateClient();
+        var client = _fixture.CreateClient((await _fixture.CreateStoreAsync("replay-http")).ApiKey);
 
         var created = await client.PostAsJsonAsync("/wallets", new { userId = "replay-http" });
         var wallet = await created.Content.ReadFromJsonAsync<WalletIdDto>();
