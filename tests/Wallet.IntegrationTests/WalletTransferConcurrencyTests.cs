@@ -30,16 +30,17 @@ public sealed class WalletTransferConcurrencyTests
     public async Task Bidirectional_transfers_do_not_deadlock()
     {
         Skip.IfNot(_fixture.Available, _fixture.SkipReason);
+        var store = await _fixture.CreateStoreAsync("transfer-concurrency-tests");
         var now = DateTime.UtcNow;
 
         Guid a, b;
         using (var scope = _fixture.Services.CreateScope())
         {
             var repo = scope.ServiceProvider.GetRequiredService<IWalletRepository>();
-            a = (await repo.CreateWalletAsync("deadlock-a")).PublicId;
-            b = (await repo.CreateWalletAsync("deadlock-b")).PublicId;
-            await repo.CreditAsync(a, new CreditRequest(Guid.NewGuid(), Money.Create(1000m, "USD")));
-            await repo.CreditAsync(b, new CreditRequest(Guid.NewGuid(), Money.Create(1000m, "USD")));
+            a = (await repo.CreateWalletAsync(store.ClientId, "deadlock-a")).PublicId;
+            b = (await repo.CreateWalletAsync(store.ClientId, "deadlock-b")).PublicId;
+            await repo.CreditAsync(store.ClientId, a, new CreditRequest(Guid.NewGuid(), Money.Create(1000m, "USD")));
+            await repo.CreditAsync(store.ClientId, b, new CreditRequest(Guid.NewGuid(), Money.Create(1000m, "USD")));
         }
 
         var gate = new TaskCompletionSource();
@@ -54,7 +55,7 @@ public sealed class WalletTransferConcurrencyTests
             await gate.Task;
             try
             {
-                await repo.TransferAsync(from, to, new TransferRequest(Guid.NewGuid(), Money.Create(1m, "USD")), now);
+                await repo.TransferAsync(store.ClientId, from, to, new TransferRequest(Guid.NewGuid(), Money.Create(1m, "USD")), now);
             }
             catch (InsufficientFundsException)
             {
@@ -94,14 +95,14 @@ public sealed class WalletTransferConcurrencyTests
         using (var scope = _fixture.Services.CreateScope())
         {
             var repo = scope.ServiceProvider.GetRequiredService<IWalletRepository>();
-            var total = await BalanceAsync(repo, a, now) + await BalanceAsync(repo, b, now);
+            var total = await BalanceAsync(repo, store.ClientId, a, now) + await BalanceAsync(repo, store.ClientId, b, now);
             Assert.Equal(2000m, total);
         }
     }
 
-    private static async Task<decimal> BalanceAsync(IWalletRepository repo, Guid wallet, DateTime now)
+    private static async Task<decimal> BalanceAsync(IWalletRepository repo, long clientId, Guid wallet, DateTime now)
     {
-        var balances = await repo.GetBalancesAsync(wallet, now);
+        var balances = await repo.GetBalancesAsync(clientId, wallet, now);
         return balances.Count == 0 ? 0m : balances.Single().Available;
     }
 }

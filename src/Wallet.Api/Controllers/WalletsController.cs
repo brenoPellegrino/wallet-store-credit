@@ -1,4 +1,6 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Wallet.Api.Auth;
 using Wallet.Api.Contracts;
 using Wallet.Core;
 using Wallet.Core.Abstractions;
@@ -9,6 +11,7 @@ namespace Wallet.Api.Controllers;
 
 [ApiController]
 [Route("wallets")]
+[Authorize(Policy = WalletClaims.StorePolicy)]
 public sealed class WalletsController : ControllerBase
 {
     private readonly IWalletRepository _wallets;
@@ -24,7 +27,7 @@ public sealed class WalletsController : ControllerBase
         CreateWalletRequest request,
         CancellationToken cancellationToken)
     {
-        var wallet = await _wallets.CreateWalletAsync(request.UserId, request.Metadata, cancellationToken);
+        var wallet = await _wallets.CreateWalletAsync(User.GetClientId(), request.UserId, request.Metadata, cancellationToken);
         return CreatedAtAction(nameof(Get), new { publicId = wallet.PublicId }, ToResponse(wallet));
     }
 
@@ -32,7 +35,7 @@ public sealed class WalletsController : ControllerBase
     [HttpGet("{publicId:guid}")]
     public async Task<ActionResult<WalletResponse>> Get(Guid publicId, CancellationToken cancellationToken)
     {
-        var wallet = await _wallets.GetWalletAsync(publicId, cancellationToken);
+        var wallet = await _wallets.GetWalletAsync(User.GetClientId(), publicId, cancellationToken);
         if (wallet is null || !wallet.IsActive)
         {
             return Problem(statusCode: StatusCodes.Status404NotFound, title: "Wallet not found");
@@ -62,7 +65,7 @@ public sealed class WalletsController : ControllerBase
 
         try
         {
-            var receipt = await _wallets.CreditAsync(publicId, creditRequest, cancellationToken);
+            var receipt = await _wallets.CreditAsync(User.GetClientId(), publicId, creditRequest, cancellationToken);
             return Ok(receipt.ToResponse());
         }
         catch (WalletNotFoundException)
@@ -81,13 +84,13 @@ public sealed class WalletsController : ControllerBase
         Guid publicId,
         CancellationToken cancellationToken)
     {
-        var wallet = await _wallets.GetWalletAsync(publicId, cancellationToken);
+        var wallet = await _wallets.GetWalletAsync(User.GetClientId(), publicId, cancellationToken);
         if (wallet is null || !wallet.IsActive)
         {
             return Problem(statusCode: StatusCodes.Status404NotFound, title: "Wallet not found");
         }
 
-        var balances = await _wallets.GetBalancesAsync(publicId, DateTime.UtcNow, cancellationToken);
+        var balances = await _wallets.GetBalancesAsync(User.GetClientId(), publicId, DateTime.UtcNow, cancellationToken);
         return Ok(balances.Select(b => new BalanceResponse(b.Currency, b.Available)));
     }
 
@@ -112,7 +115,7 @@ public sealed class WalletsController : ControllerBase
 
         try
         {
-            var receipt = await _wallets.DebitAsync(publicId, debitRequest, DateTime.UtcNow, cancellationToken);
+            var receipt = await _wallets.DebitAsync(User.GetClientId(), publicId, debitRequest, DateTime.UtcNow, cancellationToken);
             return Ok(receipt.ToResponse());
         }
         catch (WalletNotFoundException)
@@ -137,7 +140,7 @@ public sealed class WalletsController : ControllerBase
     {
         try
         {
-            var entries = await _wallets.GetStatementAsync(publicId, cancellationToken);
+            var entries = await _wallets.GetStatementAsync(User.GetClientId(), publicId, cancellationToken);
             return Ok(entries.Select(e => new StatementEntryResponse(
                 e.Type.ToString(), e.EntryId, e.EventId, e.Amount.Amount, e.Amount.Currency, e.Kind, e.CreatedAtUtc)));
         }

@@ -1,4 +1,6 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Wallet.Api.Auth;
 using Wallet.Api.Contracts;
 using Wallet.Core;
 using Wallet.Core.Abstractions;
@@ -9,6 +11,7 @@ namespace Wallet.Api.Controllers;
 
 [ApiController]
 [Route("transfers")]
+[Authorize(Policy = WalletClaims.StorePolicy)]
 public sealed class TransfersController : ControllerBase
 {
     private readonly IWalletRepository _wallets;
@@ -46,6 +49,7 @@ public sealed class TransfersController : ControllerBase
         try
         {
             var receipt = await _wallets.TransferAsync(
+                User.GetClientId(),
                 request.SourceWalletId,
                 request.DestinationWalletId,
                 new TransferRequest(request.EventId, amount),

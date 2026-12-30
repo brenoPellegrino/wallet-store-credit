@@ -1,6 +1,40 @@
 @Wallet.Api_HostAddress = http://localhost:5239
 
-GET {{Wallet.Api_HostAddress}}/weatherforecast/
+# A store key, for example one issued with POST /admin/clients/{clientId}/keys.
+# Never commit a real key.
+@apiKey = wsk_00000000000000000000000000000000_0000000000000000000000000000000000000000000000000000000000000000
+
+### Liveness (no key needed)
+GET {{Wallet.Api_HostAddress}}/health
 Accept: application/json
 
-###
+### Create a wallet
+POST {{Wallet.Api_HostAddress}}/wallets
+X-Api-Key: {{apiKey}}
+Content-Type: application/json
+
+{
+  "userId": "user-123"
+}
+
+### Get a wallet
+@walletId = 00000000-0000-0000-0000-000000000000
+GET {{Wallet.Api_HostAddress}}/wallets/{{walletId}}
+X-Api-Key: {{apiKey}}
+Accept: application/json
+
+### Credit a wallet
+POST {{Wallet.Api_HostAddress}}/wallets/{{walletId}}/credits
+X-Api-Key: {{apiKey}}
+Content-Type: application/json
+
+{
+  "eventId": "11111111-1111-1111-1111-111111111111",
+  "amount": 25.00,
+  "currency": "USD"
+}
+
+### Balances
+GET {{Wallet.Api_HostAddress}}/wallets/{{walletId}}/balances
+X-Api-Key: {{apiKey}}
+Accept: application/json

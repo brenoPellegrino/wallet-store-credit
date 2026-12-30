@@ -20,6 +20,20 @@ public sealed class WalletApiClientTests
     }
 
     [Fact]
+    public async Task Requests_carry_the_api_key_header()
+    {
+        var handler = new FakeHttpMessageHandler(HttpStatusCode.OK, new[] { new { currency = "USD", available = 1m } });
+        var httpClient = new HttpClient(handler);
+        WalletApiHttpClient.Configure(httpClient, new Uri("http://wallet-api.test"), "wsk_test_key");
+        var client = new WalletApiClient(httpClient, SourceWalletId, NullLogger<WalletApiClient>.Instance);
+
+        await client.GetBalances(SourceWalletId);
+
+        var request = Assert.Single(handler.Requests);
+        Assert.Equal("wsk_test_key", Assert.Single(request.Headers.GetValues("X-Api-Key")));
+    }
+
+    [Fact]
     public async Task GetBalances_returns_the_parsed_balances()
     {
         var handler = new FakeHttpMessageHandler(HttpStatusCode.OK, new[] { new { currency = "USD", available = 42.50m } });

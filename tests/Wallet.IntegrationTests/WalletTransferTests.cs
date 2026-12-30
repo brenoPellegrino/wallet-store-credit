@@ -24,87 +24,91 @@ public sealed class WalletTransferTests
     public async Task Transfer_moves_money_and_preserves_the_total()
     {
         Skip.IfNot(_fixture.Available, _fixture.SkipReason);
+        var store = await _fixture.CreateStoreAsync("transfer-tests");
         using var scope = _fixture.Services.CreateScope();
         var repo = scope.ServiceProvider.GetRequiredService<IWalletRepository>();
         var now = DateTime.UtcNow;
 
-        var source = (await repo.CreateWalletAsync("transfer-source")).PublicId;
-        var destination = (await repo.CreateWalletAsync("transfer-destination")).PublicId;
-        await repo.CreditAsync(source, new CreditRequest(Guid.NewGuid(), Money.Create(100m, "USD")));
+        var source = (await repo.CreateWalletAsync(store.ClientId, "transfer-source")).PublicId;
+        var destination = (await repo.CreateWalletAsync(store.ClientId, "transfer-destination")).PublicId;
+        await repo.CreditAsync(store.ClientId, source, new CreditRequest(Guid.NewGuid(), Money.Create(100m, "USD")));
 
-        var receipt = await repo.TransferAsync(source, destination, new TransferRequest(Guid.NewGuid(), Money.Create(40m, "USD")), now);
+        var receipt = await repo.TransferAsync(store.ClientId, source, destination, new TransferRequest(Guid.NewGuid(), Money.Create(40m, "USD")), now);
 
         Assert.False(receipt.Replayed);
-        Assert.Equal(60m, await BalanceAsync(repo, source, now));
-        Assert.Equal(40m, await BalanceAsync(repo, destination, now));
+        Assert.Equal(60m, await BalanceAsync(repo, store.ClientId, source, now));
+        Assert.Equal(40m, await BalanceAsync(repo, store.ClientId, destination, now));
     }
 
     [SkippableFact]
     public async Task Transfer_over_balance_moves_nothing()
     {
         Skip.IfNot(_fixture.Available, _fixture.SkipReason);
+        var store = await _fixture.CreateStoreAsync("transfer-tests");
         using var scope = _fixture.Services.CreateScope();
         var repo = scope.ServiceProvider.GetRequiredService<IWalletRepository>();
         var now = DateTime.UtcNow;
 
-        var source = (await repo.CreateWalletAsync("transfer-short-source")).PublicId;
-        var destination = (await repo.CreateWalletAsync("transfer-short-destination")).PublicId;
-        await repo.CreditAsync(source, new CreditRequest(Guid.NewGuid(), Money.Create(100m, "USD")));
+        var source = (await repo.CreateWalletAsync(store.ClientId, "transfer-short-source")).PublicId;
+        var destination = (await repo.CreateWalletAsync(store.ClientId, "transfer-short-destination")).PublicId;
+        await repo.CreditAsync(store.ClientId, source, new CreditRequest(Guid.NewGuid(), Money.Create(100m, "USD")));
 
         await Assert.ThrowsAsync<InsufficientFundsException>(
-            () => repo.TransferAsync(source, destination, new TransferRequest(Guid.NewGuid(), Money.Create(150m, "USD")), now));
+            () => repo.TransferAsync(store.ClientId, source, destination, new TransferRequest(Guid.NewGuid(), Money.Create(150m, "USD")), now));
 
         // Neither side changed: the debit never happened and the credit was rolled back with it.
-        Assert.Equal(100m, await BalanceAsync(repo, source, now));
-        Assert.Empty(await repo.GetBalancesAsync(destination, now));
+        Assert.Equal(100m, await BalanceAsync(repo, store.ClientId, source, now));
+        Assert.Empty(await repo.GetBalancesAsync(store.ClientId, destination, now));
     }
 
     [SkippableFact]
     public async Task Transfer_to_missing_destination_rolls_back_the_debit()
     {
         Skip.IfNot(_fixture.Available, _fixture.SkipReason);
+        var store = await _fixture.CreateStoreAsync("transfer-tests");
         using var scope = _fixture.Services.CreateScope();
         var repo = scope.ServiceProvider.GetRequiredService<IWalletRepository>();
         var now = DateTime.UtcNow;
 
-        var source = (await repo.CreateWalletAsync("transfer-orphan-source")).PublicId;
-        await repo.CreditAsync(source, new CreditRequest(Guid.NewGuid(), Money.Create(100m, "USD")));
+        var source = (await repo.CreateWalletAsync(store.ClientId, "transfer-orphan-source")).PublicId;
+        await repo.CreditAsync(store.ClientId, source, new CreditRequest(Guid.NewGuid(), Money.Create(100m, "USD")));
 
-        // The debit runs first, then the credit fails because the destination does not exist.
+        // The destination does not exist, so the transfer stops at the wallet lock, before any debit.
         await Assert.ThrowsAsync<WalletNotFoundException>(
-            () => repo.TransferAsync(source, Guid.NewGuid(), new TransferRequest(Guid.NewGuid(), Money.Create(40m, "USD")), now));
+            () => repo.TransferAsync(store.ClientId, source, Guid.NewGuid(), new TransferRequest(Guid.NewGuid(), Money.Create(40m, "USD")), now));
 
-        // The whole transaction rolled back, so the source still has its full balance.
-        Assert.Equal(100m, await BalanceAsync(repo, source, now));
+        // Nothing was applied, so the source still has its full balance.
+        Assert.Equal(100m, await BalanceAsync(repo, store.ClientId, source, now));
     }
 
     [SkippableFact]
     public async Task Transfer_is_idempotent_on_event_id()
     {
         Skip.IfNot(_fixture.Available, _fixture.SkipReason);
+        var store = await _fixture.CreateStoreAsync("transfer-tests");
         using var scope = _fixture.Services.CreateScope();
         var repo = scope.ServiceProvider.GetRequiredService<IWalletRepository>();
         var now = DateTime.UtcNow;
 
-        var source = (await repo.CreateWalletAsync("transfer-replay-source")).PublicId;
-        var destination = (await repo.CreateWalletAsync("transfer-replay-destination")).PublicId;
-        await repo.CreditAsync(source, new CreditRequest(Guid.NewGuid(), Money.Create(100m, "USD")));
+        var source = (await repo.CreateWalletAsync(store.ClientId, "transfer-replay-source")).PublicId;
+        var destination = (await repo.CreateWalletAsync(store.ClientId, "transfer-replay-destination")).PublicId;
+        await repo.CreditAsync(store.ClientId, source, new CreditRequest(Guid.NewGuid(), Money.Create(100m, "USD")));
         var request = new TransferRequest(Guid.NewGuid(), Money.Create(40m, "USD"));
 
-        var first = await repo.TransferAsync(source, destination, request, now);
-        var second = await repo.TransferAsync(source, destination, request, now);
+        var first = await repo.TransferAsync(store.ClientId, source, destination, request, now);
+        var second = await repo.TransferAsync(store.ClientId, source, destination, request, now);
 
         Assert.False(first.Replayed);
         Assert.True(second.Replayed);
 
         // The replay must not move money a second time.
-        Assert.Equal(60m, await BalanceAsync(repo, source, now));
-        Assert.Equal(40m, await BalanceAsync(repo, destination, now));
+        Assert.Equal(60m, await BalanceAsync(repo, store.ClientId, source, now));
+        Assert.Equal(40m, await BalanceAsync(repo, store.ClientId, destination, now));
     }
 
-    private static async Task<decimal> BalanceAsync(IWalletRepository repo, Guid wallet, DateTime now)
+    private static async Task<decimal> BalanceAsync(IWalletRepository repo, long clientId, Guid wallet, DateTime now)
     {
-        var balances = await repo.GetBalancesAsync(wallet, now);
+        var balances = await repo.GetBalancesAsync(clientId, wallet, now);
         return balances.Count == 0 ? 0m : balances.Single().Available;
     }
 }

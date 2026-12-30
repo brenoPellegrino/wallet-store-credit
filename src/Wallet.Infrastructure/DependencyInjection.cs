@@ -39,6 +39,7 @@ public static class DependencyInjection
         });
 
         services.AddScoped<IWalletRepository, WalletRepository>();
+        services.AddScoped<IApiKeyRepository, ApiKeyRepository>();
 
         return services;
     }
